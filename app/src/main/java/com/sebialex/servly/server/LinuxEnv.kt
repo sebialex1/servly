@@ -87,6 +87,10 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
         "PATH" to "$prefix/bin",
         "TERM" to "dumb",
         "LANG" to "C.UTF-8",
+        // Go, curl and Python look for the CA bundle here; the guest does not use Android's store.
+        "SSL_CERT_FILE" to "$prefix/etc/tls/cert.pem",
+        "CURL_CA_BUNDLE" to "$prefix/etc/tls/cert.pem",
+        "REQUESTS_CA_BUNDLE" to "$prefix/etc/tls/cert.pem",
     )
 
     private fun extractBootstrap() {
@@ -135,6 +139,7 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
         val list = if (servers.isEmpty()) listOf("8.8.8.8", "1.1.1.1") else servers
         File(rootfs, "etc").mkdirs()
         File(rootfs, "etc/resolv.conf").writeText(list.joinToString("\n") { "nameserver $it" } + "\n")
+        File(rootfs, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
     }
 
     private fun copyAsset(path: String, target: File) {        if (target.exists() && target.length() > 0) return
