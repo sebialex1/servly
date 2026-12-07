@@ -6,6 +6,7 @@ device, so an agent on your PC can drive it over a Cloudflare tunnel or your loc
 ## What it does
 
 - Starts an MCP server (Streamable HTTP, JSON-RPC) at `POST /mcp`, protected by a bearer key.
+- Embedded Alpine Linux (PRoot) with its own rootfs, package manager and shell. No Termux needed.
 - Tools: `run_command`, `start_process`, `stop_process`, `list_processes`, `read_file`,
   `write_file`, `list_dir`, `system_info`.
 - Two access modes: **Cloudflare quick tunnel** (public URL, no account) or **local IP**.
@@ -30,6 +31,5 @@ gradle assembleRelease
 
 ## Roadmap
 
-- Embedded Linux rootfs (proot) with its own package manager.
 - GPU acceleration through the system driver.
 - Foreground service so the server survives the app being backgrounded.

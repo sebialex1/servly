@@ -32,6 +32,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
     private var tunnel: CloudflaredTunnel? = null
     private val managed = ConcurrentHashMap<String, Managed>()
     private val seq = AtomicInteger(0)
+    private val linux = LinuxEnv(context) { append(it) }
 
     private class Managed(val id: String, val command: String, val process: Process, val startedAt: Long) {
         @Volatile var alive = true
@@ -41,6 +42,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
     fun start() {
         if (running.value) return
         running.value = true
+        thread(isDaemon = true) { linux.ensure() }
         thread(isDaemon = true) {
             try {
                 server = McpHttpServer(prefs.port, this, prefs.apiKey) { append(it) }.also { it.start() }
@@ -117,13 +119,23 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
         "127.0.0.1"
     }
 
-    // Replace with the proot rootfs command once the embedded Linux lands.
-    private fun shell(): List<String> = listOf("/system/bin/sh", "-c")
+    /** Embedded Alpine through PRoot when it is set up, the Android shell otherwise. */
+    private fun shell(command: String): ProcessBuilder {
+        val builder = if (linux.ensure()) {
+            ProcessBuilder(linux.prefix() + command).also { pb ->
+                pb.environment().putAll(linux.environment())
+                pb.environment().remove("LD_PRELOAD")
+            }
+        } else {
+            ProcessBuilder("/system/bin/sh", "-c", command)
+        }
+        return builder.redirectErrorStream(true)
+    }
 
     // ---- McpTools ----
 
     override fun runCommand(command: String, timeoutMs: Long): Pair<String, Int> {
-        val process = ProcessBuilder(shell() + command).redirectErrorStream(true).start()
+        val process = shell(command).start()
         val output = StringBuilder()
         val reader = thread(isDaemon = true) {
             process.inputStream.bufferedReader().forEachLine {
@@ -142,7 +154,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
 
     override fun startProcess(command: String): String {
         val id = "p${seq.incrementAndGet()}"
-        val process = ProcessBuilder(shell() + command).redirectErrorStream(true).start()
+        val process = shell(command).start()
         val item = Managed(id, command, process, System.currentTimeMillis())
         managed[id] = item
         refreshProcesses()
