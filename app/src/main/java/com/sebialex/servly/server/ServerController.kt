@@ -1,6 +1,7 @@
 package com.sebialex.servly.server
 
 import android.content.Context
+import android.content.Intent
 import android.os.BatteryManager
 import android.os.StatFs
 import androidx.compose.runtime.mutableStateListOf
@@ -42,6 +43,11 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
     fun start() {
         if (running.value) return
         running.value = true
+        try {
+            context.startForegroundService(Intent(context, ServerService::class.java))
+        } catch (e: Exception) {
+            append("service failed: ${e.message}")
+        }
         thread(isDaemon = true) { linux.ensure() }
         thread(isDaemon = true) {
             try {
@@ -80,6 +86,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
         running.value = false
         endpoint.value = ""
         tunnelUrl.value = null
+        context.stopService(Intent(context, ServerService::class.java))
         append("server stopped")
     }
 

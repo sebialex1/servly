@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +39,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.sebialex.servly.server.ServerController
 import com.sebialex.servly.update.Release
 import com.sebialex.servly.update.UpdateChecker
 import kotlinx.coroutines.Dispatchers
@@ -54,8 +52,9 @@ private val Faint = Color(0xFF55555A)
 enum class Screen { Setup, Server, Update }
 
 class ServlyState(context: Context) {
-    val prefs = Prefs(context)
-    val controller = ServerController(context, prefs)
+    private val app = context.applicationContext as ServlyApp
+    val prefs = app.prefs
+    val controller = app.controller
     var screen by mutableStateOf(if (prefs.configured) Screen.Server else Screen.Setup)
 
     init {
@@ -67,9 +66,6 @@ class ServlyState(context: Context) {
 fun ServlyRoot() {
     val context = LocalContext.current
     val state = remember { ServlyState(context) }
-    DisposableEffect(Unit) {
-        onDispose { state.controller.stop() }
-    }
     ServlyTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             when (state.screen) {

@@ -11,6 +11,7 @@ device, so an agent on your PC can drive it over a Cloudflare tunnel or your loc
   `write_file`, `list_dir`, `system_info`.
 - Two access modes: **Cloudflare quick tunnel** (public URL, no account) or **local IP**.
 - Landscape console: command log on the left, processes and endpoint on the right.
+- Foreground service: the server keeps running when the app is backgrounded.
 - Update tab: checks this repository's GitHub releases and installs signed APKs in place.
 
 ## Notes
@@ -32,4 +33,3 @@ gradle assembleRelease
 ## Roadmap
 
 - GPU acceleration through the system driver.
-- Foreground service so the server survives the app being backgrounded.
