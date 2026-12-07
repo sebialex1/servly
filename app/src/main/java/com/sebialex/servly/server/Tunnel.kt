@@ -1,0 +1,60 @@
+package com.sebialex.servly.server
+
+import android.content.Context
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
+
+/** Runs a Cloudflare quick tunnel for the local MCP port and reports its public URL. */
+class CloudflaredTunnel(
+    private val context: Context,
+    private val port: Int,
+    private val onUrl: (String) -> Unit,
+    private val onLog: (String) -> Unit,
+) {
+    private var process: Process? = null
+    private val binary = File(context.filesDir, "bin/cloudflared")
+    private val urlRegex = Regex("https://[a-z0-9-]+\\.trycloudflare\\.com")
+
+    fun start() {
+        thread(isDaemon = true) {
+            try {
+                if (!binary.exists() || binary.length() == 0L) download()
+                binary.setExecutable(true)
+                val p = ProcessBuilder(
+                    binary.absolutePath,
+                    "tunnel",
+                    "--url", "http://127.0.0.1:$port",
+                    "--no-autoupdate",
+                    "--logfile", "stdout",
+                ).redirectErrorStream(true).start()
+                process = p
+                p.inputStream.bufferedReader().forEachLine { line ->
+                    onLog(line)
+                    urlRegex.find(line)?.let { onUrl(it.value) }
+                }
+            } catch (e: Exception) {
+                onLog("tunnel failed: ${e.message}")
+            }
+        }
+    }
+
+    fun stop() {
+        process?.destroy()
+        process = null
+    }
+
+    private fun download() {
+        binary.parentFile?.mkdirs()
+        onLog("downloading cloudflared...")
+        val url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64"
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = true
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 60_000
+        conn.inputStream.use { input -> binary.outputStream().use { input.copyTo(it) } }
+        conn.disconnect()
+        onLog("cloudflared downloaded (${binary.length()} bytes)")
+    }
+}

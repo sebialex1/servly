@@ -1,0 +1,203 @@
+package com.sebialex.servly.server
+
+import android.content.Context
+import android.os.BatteryManager
+import android.os.StatFs
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import com.sebialex.servly.Prefs
+import org.json.JSONObject
+import java.io.File
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+
+data class ProcInfo(val id: String, val command: String, val alive: Boolean, val startedAt: Long)
+
+class ServerController(private val context: Context, private val prefs: Prefs) : McpTools {
+
+    val lines = mutableStateListOf<String>()
+    val processes = mutableStateListOf<ProcInfo>()
+    val running = mutableStateOf(false)
+    val endpoint = mutableStateOf("")
+    val tunnelUrl = mutableStateOf<String?>(null)
+
+    private var server: McpHttpServer? = null
+    private var tunnel: CloudflaredTunnel? = null
+    private val managed = ConcurrentHashMap<String, Managed>()
+    private val seq = AtomicInteger(0)
+
+    private class Managed(val id: String, val command: String, val process: Process, val startedAt: Long) {
+        @Volatile var alive = true
+        val output = StringBuilder()
+    }
+
+    fun start() {
+        if (running.value) return
+        running.value = true
+        thread(isDaemon = true) {
+            try {
+                server = McpHttpServer(prefs.port, this, prefs.apiKey) { append(it) }.also { it.start() }
+            } catch (e: Exception) {
+                append("server failed: ${e.message}")
+                running.value = false
+                return@thread
+            }
+            if (prefs.tunnel) {
+                endpoint.value = "starting tunnel..."
+                tunnel = CloudflaredTunnel(
+                    context,
+                    prefs.port,
+                    onUrl = { url ->
+                        tunnelUrl.value = url
+                        endpoint.value = "$url/mcp"
+                    },
+                    onLog = { append(it) },
+                ).also { it.start() }
+            } else {
+                endpoint.value = "http://${localIp()}:${prefs.port}/mcp"
+                append("serving on ${endpoint.value}")
+            }
+        }
+    }
+
+    fun stop() {
+        tunnel?.stop()
+        tunnel = null
+        server?.stop()
+        server = null
+        managed.values.forEach { it.process.destroy() }
+        managed.clear()
+        processes.clear()
+        running.value = false
+        endpoint.value = ""
+        tunnelUrl.value = null
+        append("server stopped")
+    }
+
+    fun append(line: String) {
+        lines.add(line.trimEnd())
+        while (lines.size > 500) lines.removeAt(0)
+    }
+
+    fun run(command: String) {
+        if (command.isBlank()) return
+        append("$ $command")
+        thread(isDaemon = true) {
+            val (out, code) = runCommand(command, 60_000)
+            if (out.isNotBlank()) append(out)
+            if (code != 0) append("[exit $code]")
+        }
+    }
+
+    fun agentPrompt(): String = """
+        |Servly endpoint: ${endpoint.value}
+        |API key: ${prefs.apiKey}
+        |
+        |This is an MCP server over HTTP (Streamable HTTP).
+        |POST JSON-RPC to the endpoint with header: Authorization: Bearer <key>
+        |Methods: initialize, tools/list, tools/call
+        |Tools: run_command, start_process, stop_process, list_processes, read_file, write_file, list_dir, system_info
+    """.trimMargin()
+
+    fun localIp(): String = try {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .sortedByDescending { it.name.startsWith("wlan") }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull()?.hostAddress ?: "127.0.0.1"
+    } catch (e: Exception) {
+        "127.0.0.1"
+    }
+
+    // Replace with the proot rootfs command once the embedded Linux lands.
+    private fun shell(): List<String> = listOf("/system/bin/sh", "-c")
+
+    // ---- McpTools ----
+
+    override fun runCommand(command: String, timeoutMs: Long): Pair<String, Int> {
+        val process = ProcessBuilder(shell() + command).redirectErrorStream(true).start()
+        val output = StringBuilder()
+        val reader = thread(isDaemon = true) {
+            process.inputStream.bufferedReader().forEachLine {
+                synchronized(output) { output.appendLine(it) }
+            }
+        }
+        val done = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        if (!done) {
+            process.destroyForcibly()
+            reader.join(500)
+            return synchronized(output) { output.toString() } + "\n[timed out after ${timeoutMs}ms]" to 124
+        }
+        reader.join(1000)
+        return synchronized(output) { output.toString() } to process.exitValue()
+    }
+
+    override fun startProcess(command: String): String {
+        val id = "p${seq.incrementAndGet()}"
+        val process = ProcessBuilder(shell() + command).redirectErrorStream(true).start()
+        val item = Managed(id, command, process, System.currentTimeMillis())
+        managed[id] = item
+        refreshProcesses()
+        thread(isDaemon = true) {
+            process.inputStream.bufferedReader().forEachLine {
+                synchronized(item.output) { item.output.appendLine(it) }
+            }
+            process.waitFor()
+            item.alive = false
+            refreshProcesses()
+        }
+        return id
+    }
+
+    override fun stopProcess(id: String): Boolean {
+        val item = managed[id] ?: return false
+        item.process.destroy()
+        return true
+    }
+
+    override fun listProcesses(): List<ProcInfo> =
+        managed.values.sortedBy { it.id }.map { ProcInfo(it.id, it.command, it.alive, it.startedAt) }
+
+    private fun refreshProcesses() {
+        processes.clear()
+        processes.addAll(listProcesses())
+    }
+
+    override fun readFile(path: String): String = File(path).readText()
+
+    override fun writeFile(path: String, content: String): Boolean {
+        val file = File(path)
+        file.parentFile?.mkdirs()
+        file.writeText(content)
+        return true
+    }
+
+    override fun listDir(path: String): List<String> =
+        File(path).listFiles()?.sortedBy { it.name }?.map {
+            if (it.isDirectory) "${it.name}/" else "${it.name} ${it.length()}"
+        } ?: emptyList()
+
+    override fun systemInfo(): JSONObject {
+        val battery = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val stat = StatFs(context.filesDir.absolutePath)
+        return JSONObject()
+            .put("device", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+            .put("android", android.os.Build.VERSION.RELEASE)
+            .put("ip", localIp())
+            .put("port", prefs.port)
+            .put("tunnel", prefs.tunnel)
+            .put("endpoint", endpoint.value)
+            .put("battery_percent", battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+            .put("free_bytes", stat.availableBytes)
+            .put("total_bytes", stat.totalBytes)
+            .put("time", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
+    }
+}
