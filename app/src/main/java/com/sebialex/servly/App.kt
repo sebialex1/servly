@@ -136,7 +136,13 @@ private fun ServerScreen(state: ServlyState) {
     }
     Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         Column(Modifier.weight(1.2f).fillMaxHeight()) {
-            Text("commands", color = Faint, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("commands", color = Faint, fontSize = 12.sp)
+                Spacer(Modifier.weight(1f))
+                Action("copy log") { clipboard.setText(AnnotatedString(controller.lines.joinToString("\n"))) }
+                Spacer(Modifier.width(16.dp))
+                Action("clear") { controller.clear() }
+            }
             Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.weight(1f), state = listState) {
                 items(controller.lines) { line ->

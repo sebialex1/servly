@@ -61,6 +61,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
                 endpoint.value = "starting tunnel..."
                 tunnel = CloudflaredTunnel(
                     context,
+                    linux,
                     prefs.port,
                     onUrl = { url ->
                         tunnelUrl.value = url
@@ -95,6 +96,10 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
         while (lines.size > 500) lines.removeAt(0)
     }
 
+    fun clear() {
+        lines.clear()
+    }
+
     fun run(command: String) {
         if (command.isBlank()) return
         append("$ $command")
@@ -112,7 +117,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
         |This is an MCP server over HTTP (Streamable HTTP).
         |POST JSON-RPC to the endpoint with header: Authorization: Bearer <key>
         |Methods: initialize, tools/list, tools/call
-        |Tools: run_command, start_process, stop_process, list_processes, read_file, write_file, list_dir, system_info
+        |Tools: run_command, start_process, stop_process, list_processes, read_file, write_file, list_dir, gpu_info, system_info
     """.trimMargin()
 
     fun localIp(): String = try {

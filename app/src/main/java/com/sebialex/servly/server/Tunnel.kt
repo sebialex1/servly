@@ -6,31 +6,41 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
-/** Runs a Cloudflare quick tunnel for the local MCP port and reports its public URL. */
+/**
+ * Runs a Cloudflare quick tunnel for the local MCP port and reports its public URL.
+ * cloudflared runs inside the embedded Linux: it is a Go program that resolves DNS
+ * through /etc/resolv.conf, which only exists in the guest.
+ */
 class CloudflaredTunnel(
     private val context: Context,
+    private val linux: LinuxEnv,
     private val port: Int,
     private val onUrl: (String) -> Unit,
     private val onLog: (String) -> Unit,
 ) {
     private var process: Process? = null
-    private val binary = File(context.filesDir, "bin/cloudflared")
+    private val binary = File(context.filesDir, "linux/bin/cloudflared")
     private val urlRegex = Regex("https://[a-z0-9-]+\\.trycloudflare\\.com")
+
     // cloudflared's logs mention the API host; only the assigned quick-tunnel URL is the endpoint.
     private val notTunnelUrls = setOf("https://api.trycloudflare.com")
 
     fun start() {
         thread(isDaemon = true) {
             try {
+                if (!linux.ensure()) {
+                    onLog("tunnel: linux environment not available")
+                    return@thread
+                }
                 if (!binary.exists() || binary.length() == 0L) download()
                 binary.setExecutable(true)
-                val p = ProcessBuilder(
-                    binary.absolutePath,
-                    "tunnel",
-                    "--url", "http://127.0.0.1:$port",
-                    "--no-autoupdate",
-                    "--logfile", "stdout",
-                ).redirectErrorStream(true).start()
+                val builder = ProcessBuilder(
+                    linux.prefix() +
+                        "${binary.absolutePath} tunnel --url http://127.0.0.1:$port --no-autoupdate --logfile stdout",
+                )
+                builder.environment().putAll(linux.environment())
+                builder.environment().remove("LD_PRELOAD")
+                val p = builder.redirectErrorStream(true).start()
                 process = p
                 p.inputStream.bufferedReader().forEachLine { line ->
                     onLog(line)

@@ -1,6 +1,7 @@
 package com.sebialex.servly.server
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.system.Os
 import java.io.File
 import java.util.zip.ZipInputStream
@@ -38,6 +39,7 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
             copyAsset("linux/loader", loader)
             copyAsset("linux/loader32", File(bin, "loader32"))
             copyAsset("linux/libtalloc.so.2", File(bin, "libtalloc.so.2"))
+            copyAsset("linux/libandroid-shmem.so", File(bin, "libandroid-shmem.so"))
             proot.setExecutable(true)
             loader.setExecutable(true)
             if (!File(rootfs, "$prefix/bin/bash").exists()) {
@@ -47,6 +49,7 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
             File(rootfs, home).mkdirs()
             File(rootfs, "$prefix/tmp").mkdirs()
             File(rootfs, "/data/data/com.termux/cache/apt/archives/partial").mkdirs()
+            writeResolvConf()
             ready = true
             log("linux ready")
             true
@@ -68,6 +71,7 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
         return listOf(
             proot.absolutePath,
             "-L",
+            "--kill-on-exit",
             // Not 0: Termux's apt refuses to run as (fake) root.
             "--change-id=1000:1000",
             "--rootfs=${rootfs.absolutePath}",
@@ -121,8 +125,19 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
         log("bionic userland installed")
     }
 
-    private fun copyAsset(path: String, target: File) {
-        if (target.exists() && target.length() > 0) return
+    private fun writeResolvConf() {
+        val servers = try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.getLinkProperties(cm.activeNetwork)?.dnsServers?.mapNotNull { it.hostAddress } ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val list = if (servers.isEmpty()) listOf("8.8.8.8", "1.1.1.1") else servers
+        File(rootfs, "etc").mkdirs()
+        File(rootfs, "etc/resolv.conf").writeText(list.joinToString("\n") { "nameserver $it" } + "\n")
+    }
+
+    private fun copyAsset(path: String, target: File) {        if (target.exists() && target.length() > 0) return
         target.parentFile?.mkdirs()
         context.assets.open(path).use { input ->
             target.outputStream().use { input.copyTo(it) }
