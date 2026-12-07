@@ -14,6 +14,7 @@ interface McpTools {
     fun readFile(path: String): String
     fun writeFile(path: String, content: String): Boolean
     fun listDir(path: String): List<String>
+    fun gpuInfo(): String
     fun systemInfo(): JSONObject
 }
 
@@ -150,6 +151,7 @@ class McpHttpServer(
                 JSONObject().put("path", string).put("content", string), listOf("path", "content")))
             .put(tool("list_dir", "List a directory.",
                 JSONObject().put("path", string), listOf("path")))
+            .put(tool("gpu_info", "GPU renderer, vendor and driver version from the system driver.", JSONObject(), emptyList()))
             .put(tool("system_info", "Device, battery, storage, network and server information.", JSONObject(), emptyList()))
     }
 
@@ -178,6 +180,7 @@ class McpHttpServer(
                     "failed"
                 }
                 "list_dir" -> tools.listDir(args.getString("path")).joinToString("\n")
+                "gpu_info" -> tools.gpuInfo()
                 "system_info" -> tools.systemInfo().toString(2)
                 else -> {
                     isError = true

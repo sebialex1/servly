@@ -204,6 +204,8 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
             if (it.isDirectory) "${it.name}/" else "${it.name} ${it.length()}"
         } ?: emptyList()
 
+    override fun gpuInfo(): String = GpuInfo.query()
+
     override fun systemInfo(): JSONObject {
         val battery = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val stat = StatFs(context.filesDir.absolutePath)
@@ -215,6 +217,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
             .put("tunnel", prefs.tunnel)
             .put("endpoint", endpoint.value)
             .put("battery_percent", battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+            .put("gpu", GpuInfo.query())
             .put("free_bytes", stat.availableBytes)
             .put("total_bytes", stat.totalBytes)
             .put("time", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))

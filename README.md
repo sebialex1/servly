@@ -8,7 +8,7 @@ device, so an agent on your PC can drive it over a Cloudflare tunnel or your loc
 - Starts an MCP server (Streamable HTTP, JSON-RPC) at `POST /mcp`, protected by a bearer key.
 - Embedded Alpine Linux (PRoot) with its own rootfs, package manager and shell. No Termux needed.
 - Tools: `run_command`, `start_process`, `stop_process`, `list_processes`, `read_file`,
-  `write_file`, `list_dir`, `system_info`.
+  `write_file`, `list_dir`, `gpu_info`, `system_info`.
 - Two access modes: **Cloudflare quick tunnel** (public URL, no account) or **local IP**.
 - Landscape console: command log on the left, processes and endpoint on the right.
 - Foreground service: the server keeps running when the app is backgrounded.
