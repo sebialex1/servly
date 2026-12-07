@@ -16,6 +16,8 @@ class CloudflaredTunnel(
     private var process: Process? = null
     private val binary = File(context.filesDir, "bin/cloudflared")
     private val urlRegex = Regex("https://[a-z0-9-]+\\.trycloudflare\\.com")
+    // cloudflared's logs mention the API host; only the assigned quick-tunnel URL is the endpoint.
+    private val notTunnelUrls = setOf("https://api.trycloudflare.com")
 
     fun start() {
         thread(isDaemon = true) {
@@ -32,7 +34,11 @@ class CloudflaredTunnel(
                 process = p
                 p.inputStream.bufferedReader().forEachLine { line ->
                     onLog(line)
-                    urlRegex.find(line)?.let { onUrl(it.value) }
+                    urlRegex.findAll(line)
+                        .map { it.value }
+                        .filterNot { it in notTunnelUrls }
+                        .lastOrNull()
+                        ?.let { onUrl(it) }
                 }
             } catch (e: Exception) {
                 onLog("tunnel failed: ${e.message}")
