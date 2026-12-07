@@ -50,5 +50,18 @@ the proot guest does not change that.
 ## What is implemented today
 
 `gpu_info` (MCP tool + `system_info.gpu`) queries the system GLES driver from the app
-process and reports renderer, vendor and version. That proves the driver is reachable
-from Servly itself; the guest-side acceleration is the next decision.
+process and reports renderer, vendor and version.
+
+## Prototype result (bionic userland under PRoot)
+
+Tested on this phone: a bionic binary (Termux `python`) running **inside a PRoot guest**
+over an Alpine rootfs, with `/system`, `/vendor`, `/odm`, `/apex`, `/linkerconfig`, `/dev`
+bound in, loaded the system Vulkan loader and enumerated the real GPU:
+
+```
+device: Samsung Xclipse 920   vendor: 0x144d   api: 1.3.279
+```
+
+Without `/vendor`, `/odm` and `/linkerconfig` the loader found zero devices; with them
+the system driver works. This confirms option 1: a bionic guest userland can use the
+phone GPU directly, which is exactly the Winlator-Bionic model.

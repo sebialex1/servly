@@ -54,7 +54,7 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
     /** proot ... /bin/sh -lc, the command is appended by the caller. */
     fun prefix(): List<String> {
         val binds = mutableListOf("-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/apex", "-b", "/system")
-        for (system in listOf("/vendor", "/odm", "/product", "/storage/self/primary")) {
+        for (system in listOf("/vendor", "/odm", "/linkerconfig", "/product", "/storage/self/primary")) {
             if (File(system).exists()) binds += listOf("-b", "$system:/${system.trimStart('/').replace("storage/self/primary", "sdcard")}")
         }
         binds += listOf("-b", "${bin.absolutePath}:${bin.absolutePath}")
