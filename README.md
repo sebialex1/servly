@@ -6,7 +6,8 @@ device, so an agent on your PC can drive it over a Cloudflare tunnel or your loc
 ## What it does
 
 - Starts an MCP server (Streamable HTTP, JSON-RPC) at `POST /mcp`, protected by a bearer key.
-- Embedded Alpine Linux (PRoot) with its own rootfs, package manager and shell. No Termux needed.
+- Embedded bionic Linux userland (PRoot) with its own package manager and shell. No Termux needed.
+- Guest programs can load the phone's Vulkan/GLES drivers (bionic userland), so the GPU is usable from inside Linux.
 - Tools: `run_command`, `start_process`, `stop_process`, `list_processes`, `read_file`,
   `write_file`, `list_dir`, `gpu_info`, `system_info`.
 - Two access modes: **Cloudflare quick tunnel** (public URL, no account) or **local IP**.

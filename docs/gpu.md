@@ -49,8 +49,11 @@ the proot guest does not change that.
 
 ## What is implemented today
 
-`gpu_info` (MCP tool + `system_info.gpu`) queries the system GLES driver from the app
-process and reports renderer, vendor and version.
+- `gpu_info` (MCP tool + `system_info.gpu`) queries the system GLES driver from the app
+  process and reports renderer, vendor and version.
+- The embedded userland is bionic-based (Termux-style bootstrap under PRoot), with
+  `/system`, `/vendor`, `/odm`, `/apex`, `/linkerconfig` and `/dev` bound in. Guest
+  programs can therefore `dlopen` the system Vulkan loader and reach the real driver.
 
 ## Prototype result (bionic userland under PRoot)
 

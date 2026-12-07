@@ -1,14 +1,16 @@
 package com.sebialex.servly.server
 
 import android.content.Context
+import android.system.Os
 import java.io.File
-import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
 
 /**
- * The built-in Linux userland: an Alpine rootfs run through the bundled PRoot.
+ * The built-in Linux userland: a bionic bootstrap (Termux-style packages) run through PRoot.
  *
- * Assets: proot + its loader and libtalloc, and the Alpine minirootfs tarball.
- * Everything is unpacked into filesDir/linux on first use.
+ * Bionic is the point: the phone's Vulkan/GLES drivers are bionic libraries, so only a bionic
+ * guest can load them. Verified on this device - Vulkan inside this rootfs enumerates the
+ * Samsung Xclipse 920.
  */
 class LinuxEnv(private val context: Context, private val log: (String) -> Unit) {
 
@@ -18,6 +20,8 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
     private val tmp = File(base, "tmp")
     private val proot = File(bin, "proot")
     private val loader = File(bin, "loader")
+    private val prefix = "/data/data/com.termux/files/usr"
+    private val home = "/data/data/com.termux/files/home"
 
     @Volatile
     private var ready = false
@@ -36,12 +40,13 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
             copyAsset("linux/libtalloc.so.2", File(bin, "libtalloc.so.2"))
             proot.setExecutable(true)
             loader.setExecutable(true)
-            if (!File(rootfs, "bin/sh").exists()) {
-                log("installing alpine rootfs...")
-                extractRootfs()
-                File(rootfs, "etc/resolv.conf").apply { parentFile?.mkdirs() }
-                    .writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
+            if (!File(rootfs, "$prefix/bin/bash").exists()) {
+                log("installing bionic userland...")
+                extractBootstrap()
             }
+            File(rootfs, home).mkdirs()
+            File(rootfs, "$prefix/tmp").mkdirs()
+            File(rootfs, "/data/data/com.termux/cache/apt/archives/partial").mkdirs()
             ready = true
             log("linux ready")
             true
@@ -51,49 +56,69 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
         }
     }
 
-    /** proot ... /bin/sh -lc, the command is appended by the caller. */
+    /** proot ... bash -lc; the caller appends the command. */
     fun prefix(): List<String> {
         val binds = mutableListOf("-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/apex", "-b", "/system")
         for (system in listOf("/vendor", "/odm", "/linkerconfig", "/product", "/storage/self/primary")) {
-            if (File(system).exists()) binds += listOf("-b", "$system:/${system.trimStart('/').replace("storage/self/primary", "sdcard")}")
+            if (File(system).exists()) {
+                binds += listOf("-b", if (system == "/storage/self/primary") "$system:/sdcard" else "$system:$system")
+            }
         }
         binds += listOf("-b", "${bin.absolutePath}:${bin.absolutePath}")
         return listOf(
             proot.absolutePath,
             "-L",
-            "--change-id=0:0",
+            // Not 0: Termux's apt refuses to run as (fake) root.
+            "--change-id=1000:1000",
             "--rootfs=${rootfs.absolutePath}",
-            "--cwd=/root",
-        ) + binds + listOf("/bin/sh", "-lc")
+            "--cwd=$home",
+        ) + binds + listOf("$prefix/bin/bash", "-lc")
     }
 
     fun environment(): Map<String, String> = mapOf(
         "PROOT_LOADER" to loader.absolutePath,
         "PROOT_TMP_DIR" to tmp.absolutePath,
         "LD_LIBRARY_PATH" to bin.absolutePath,
-        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "HOME" to "/root",
+        "HOME" to home,
+        "PATH" to "$prefix/bin",
         "TERM" to "dumb",
+        "LANG" to "C.UTF-8",
     )
 
-    private fun extractRootfs() {
-        rootfs.mkdirs()
-        val tgz = File(base, "alpine.tar.gz")
-        context.assets.open("linux/alpine.tar.gz").use { input ->
-            tgz.outputStream().use { input.copyTo(it) }
+    private fun extractBootstrap() {
+        val symlinks = mutableListOf<Pair<String, String>>() // target to link
+        ZipInputStream(context.assets.open("linux/bootstrap.zip")).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val name = entry.name
+                if (name == "SYMLINKS.txt") {
+                    // target←linkPath, one per line; the link is created after extraction.
+                    String(zip.readBytes(), Charsets.UTF_8).lineSequence().forEach { line ->
+                        val parts = line.split("←")
+                        if (parts.size == 2) symlinks += parts[0] to parts[1]
+                    }
+                    continue
+                }
+                val target = File(rootfs, prefix.trimStart('/') + "/" + name)
+                if (entry.isDirectory) {
+                    target.mkdirs()
+                    continue
+                }
+                target.parentFile?.mkdirs()
+                target.outputStream().use { out -> zip.copyTo(out) }
+                if (name.startsWith("bin/") || name.contains(".so")) target.setExecutable(true)
+            }
         }
-        val tar = File(base, "alpine.tar")
-        GZIPInputStream(tgz.inputStream()).use { gz ->
-            tar.outputStream().use { gz.copyTo(it) }
+        for ((linkTarget, linkPath) in symlinks) {
+            val link = File(rootfs, prefix.trimStart('/') + "/" + linkPath.removePrefix("./"))
+            link.parentFile?.mkdirs()
+            try {
+                if (link.exists()) link.delete()
+                Os.symlink(linkTarget, link.absolutePath)
+            } catch (_: Exception) {
+            }
         }
-        val process = ProcessBuilder("/system/bin/tar", "-xf", tar.absolutePath, "-C", rootfs.absolutePath)
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().readText()
-        val code = process.waitFor()
-        tgz.delete()
-        tar.delete()
-        if (code != 0) throw IllegalStateException("tar exit $code: ${output.take(300)}")
+        log("bionic userland installed")
     }
 
     private fun copyAsset(path: String, target: File) {
