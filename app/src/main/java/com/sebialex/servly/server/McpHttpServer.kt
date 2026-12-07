@@ -99,7 +99,9 @@ class McpHttpServer(
                 respond(400, "{\"error\":\"bad json\"}")
                 return
             }
-            if (!request.has("id")) {
+            // Notifications have no id and get 202; be lenient with clients that forget the
+            // id on actual requests instead of silently dropping them.
+            if (request.optString("method").startsWith("notifications/")) {
                 respond(202, "")
                 return
             }
