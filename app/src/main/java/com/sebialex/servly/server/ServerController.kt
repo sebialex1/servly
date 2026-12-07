@@ -3,6 +3,7 @@ package com.sebialex.servly.server
 import android.content.Context
 import android.content.Intent
 import android.os.BatteryManager
+import android.os.PowerManager
 import android.os.StatFs
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,9 +29,13 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
     val running = mutableStateOf(false)
     val endpoint = mutableStateOf("")
     val tunnelUrl = mutableStateOf<String?>(null)
+    /** null = not checked yet, true = reachable, false = the tunnel stopped answering. */
+    val tunnelAlive = mutableStateOf<Boolean?>(null)
 
     private var server: McpHttpServer? = null
     private var tunnel: CloudflaredTunnel? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private val managed = ConcurrentHashMap<String, Managed>()
     private val seq = AtomicInteger(0)
     private val linux = LinuxEnv(context) { append(it) }
@@ -43,12 +48,15 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
     fun start() {
         if (running.value) return
         running.value = true
+        tunnelAlive.value = null
+        acquireLocks()
         try {
             context.startForegroundService(Intent(context, ServerService::class.java))
         } catch (e: Exception) {
             append("service failed: ${e.message}")
         }
         thread(isDaemon = true) { linux.ensure() }
+        thread(isDaemon = true) { monitorTunnel() }
         thread(isDaemon = true) {
             try {
                 server = McpHttpServer(prefs.port, this, prefs.apiKey) { append(it) }.also { it.start() }
@@ -87,6 +95,8 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
         running.value = false
         endpoint.value = ""
         tunnelUrl.value = null
+        tunnelAlive.value = null
+        releaseLocks()
         context.stopService(Intent(context, ServerService::class.java))
         append("server stopped")
     }
@@ -94,6 +104,63 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
     fun append(line: String) {
         lines.add(line.trimEnd())
         while (lines.size > 500) lines.removeAt(0)
+    }
+
+    private fun acquireLocks() {
+        try {
+            val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "servly:server").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+            wifiLock = wifi.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "servly:wifi").apply {
+                acquire()
+            }
+        } catch (e: Exception) {
+            append("wake lock failed: ${e.message}")
+        }
+    }
+
+    private fun releaseLocks() {
+        try {
+            wakeLock?.takeIf { it.isHeld }?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+        try {
+            wifiLock?.takeIf { it.isHeld }?.release()
+        } catch (_: Exception) {
+        }
+        wifiLock = null
+    }
+
+    /** Every 30 s, while a tunnel URL is known, check that the tunnel still answers. */
+    private fun monitorTunnel() {
+        var last: Boolean? = null
+        while (running.value) {
+            Thread.sleep(30_000)
+            if (!running.value) break
+            val url = tunnelUrl.value ?: continue
+            val alive = tunnel?.isProcessAlive() == true && reachable(url)
+            tunnelAlive.value = alive
+            if (last != alive) {
+                append(if (alive) "tunnel check: reachable" else "tunnel check: not reachable ($url)")
+                last = alive
+            }
+        }
+    }
+
+    private fun reachable(url: String): Boolean = try {
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 5_000
+        conn.readTimeout = 5_000
+        conn.requestMethod = "GET"
+        conn.responseCode
+        conn.disconnect()
+        true
+    } catch (e: Exception) {
+        false
     }
 
     fun clear() {

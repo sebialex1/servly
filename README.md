@@ -12,7 +12,8 @@ device, so an agent on your PC can drive it over a Cloudflare tunnel or your loc
   `write_file`, `list_dir`, `gpu_info`, `system_info`.
 - Two access modes: **Cloudflare quick tunnel** (public URL, no account) or **local IP**.
 - Landscape console: command log on the left, processes and endpoint on the right.
-- Foreground service: the server keeps running when the app is backgrounded.
+- Foreground service plus a partial wake lock and Wi-Fi lock: the server keeps running when backgrounded.
+- Tunnel health is checked every 30 s and the endpoint is marked offline when it stops answering.
 - Update tab: checks this repository's GitHub releases and installs signed APKs in place.
 
 ## Notes

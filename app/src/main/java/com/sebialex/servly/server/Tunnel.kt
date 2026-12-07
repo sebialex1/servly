@@ -61,6 +61,8 @@ class CloudflaredTunnel(
         process = null
     }
 
+    fun isProcessAlive(): Boolean = process?.isAlive == true
+
     private fun download() {
         binary.parentFile?.mkdirs()
         onLog("downloading cloudflared...")
