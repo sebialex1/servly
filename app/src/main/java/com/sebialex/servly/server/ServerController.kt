@@ -109,10 +109,10 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
     """.trimMargin()
 
     fun localIp(): String = try {
-        NetworkInterface.getNetworkInterfaces().toList()
+        java.util.Collections.list(NetworkInterface.getNetworkInterfaces())
             .filter { it.isUp && !it.isLoopback }
-            .sortedByDescending { it.name.startsWith("wlan") }
-            .flatMap { it.inetAddresses.toList() }
+            .sortedByDescending { if (it.name.startsWith("wlan")) 1 else 0 }
+            .flatMap { java.util.Collections.list(it.inetAddresses) }
             .filterIsInstance<Inet4Address>()
             .firstOrNull()?.hostAddress ?: "127.0.0.1"
     } catch (e: Exception) {
@@ -122,7 +122,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
     /** Embedded Alpine through PRoot when it is set up, the Android shell otherwise. */
     private fun shell(command: String): ProcessBuilder {
         val builder = if (linux.ensure()) {
-            ProcessBuilder(linux.prefix() + command).also { pb ->
+            ProcessBuilder(linux.prefix() + "unset LD_LIBRARY_PATH; $command").also { pb ->
                 pb.environment().putAll(linux.environment())
                 pb.environment().remove("LD_PRELOAD")
             }
