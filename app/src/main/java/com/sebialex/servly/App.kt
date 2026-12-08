@@ -501,6 +501,13 @@ private fun TerminalActions(controller: ServerController) {
     }
 }
 
+private fun iconFor(name: String): Int = when (name) {
+    "cloudflared" -> R.drawable.ic_cloudflare
+    "proot" -> R.drawable.ic_linux
+    "apt", "dpkg" -> R.drawable.ic_debian
+    else -> R.drawable.ic_bash
+}
+
 @Composable
 private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(true) }
@@ -530,37 +537,30 @@ private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modi
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(live, key = { it.pid }) { p ->
                         Row(
-                            Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
                                 Modifier
-                                    .size(26.dp)
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(Color.White.copy(alpha = 0.08f)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(p.name.take(2), color = TextMain, fontSize = 10.sp)
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    p.name,
-                                    color = TextMain,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Image(
+                                    painter = painterResource(iconFor(p.name)),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
                                 )
-                                if (p.detail.isNotEmpty()) {
-                                    Text(
-                                        p.detail,
-                                        color = Faint,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
                             }
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                p.name,
+                                color = TextMain,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

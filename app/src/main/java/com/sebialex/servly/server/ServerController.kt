@@ -22,7 +22,7 @@ import kotlin.concurrent.thread
 
 data class ProcInfo(val id: String, val command: String, val alive: Boolean, val startedAt: Long)
 
-data class LiveProc(val pid: Int, val name: String, val detail: String)
+data class LiveProc(val pid: Int, val name: String)
 
 class ServerController(private val context: Context, private val prefs: Prefs) : McpTools {
 
@@ -307,14 +307,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
             argv.first().contains("bash") || argv.first().endsWith("/sh") -> "shell"
             else -> File(argv.first()).name.ifEmpty { "proc" }
         }
-        val detail = when (name) {
-            "cloudflared" -> "quick tunnel"
-            "proot" -> "linux session"
-            "shell" -> argv.drop(2).joinToString(" ").removePrefix("unset LD_LIBRARY_PATH; ").take(90)
-            "apt", "dpkg" -> argv.drop(1).take(3).joinToString(" ")
-            else -> cmd.take(90)
-        }
-        return LiveProc(pid, name, detail)
+        return LiveProc(pid, name)
     }
 
     private fun refreshProcesses() {
