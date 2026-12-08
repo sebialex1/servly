@@ -79,6 +79,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,6 +104,9 @@ private val ScrimBrush = Brush.verticalGradient(
 )
 
 private val LocalRootSize = staticCompositionLocalOf { IntSize.Zero }
+
+/** 0 = on the wallpaper itself, 1+ = already inside a frosted container. */
+private val LocalGlassDepth = staticCompositionLocalOf { 0 }
 
 enum class Screen { Setup, Server, Update }
 
@@ -163,8 +167,52 @@ private fun GlassBox(
     strength: Float = 0.09f,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    Frosted(modifier, shape, strength, blurRadius = 12.dp) {
+        CompositionLocalProvider(LocalGlassDepth provides LocalGlassDepth.current + 1) {
+            content()
+        }
+    }
+}
+
+/** Measures the content at the full root size but reports zero size, placing it at -position. */
+private fun Modifier.backdropBlur(root: IntSize, position: Offset): Modifier =
+    this.layout { measurable, _ ->
+        if (root.width == 0 || root.height == 0) {
+            layout(0, 0) {}
+        } else {
+            val placeable = measurable.measure(Constraints.fixed(root.width, root.height))
+            layout(0, 0) {
+                placeable.place(-position.x.roundToInt(), -position.y.roundToInt())
+            }
+        }
+    }
+
+@Composable
+private fun WallpaperPatch(blurRadius: Dp) {
+    Image(
+        painter = painterResource(R.drawable.bg_servly),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize().blur(blurRadius),
+    )
+    Box(Modifier.fillMaxSize().background(ScrimBrush))
+}
+
+/**
+ * Translucent surface. On the wallpaper itself (depth 0) it also blurs the wallpaper behind it,
+ * so pills outside a panel are frosted too; inside a panel they only add the tint.
+ */
+@Composable
+private fun Frosted(
+    modifier: Modifier = Modifier,
+    shape: Shape = PillShape,
+    strength: Float = 0.07f,
+    blurRadius: Dp = 8.dp,
+    content: @Composable BoxScope.() -> Unit,
+) {
     var position by remember { mutableStateOf(Offset.Zero) }
     val root = LocalRootSize.current
+    val depth = LocalGlassDepth.current
     Box(
         modifier
             .clip(shape)
@@ -179,17 +227,9 @@ private fun GlassBox(
                 shape,
             ),
     ) {
-        if (Build.VERSION.SDK_INT >= 31 && root != IntSize.Zero) {
-            Box(
-                Modifier.backdropBlur(root, position),
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.bg_servly),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().blur(20.dp),
-                )
-                Box(Modifier.fillMaxSize().background(ScrimBrush))
+        if (depth == 0 && Build.VERSION.SDK_INT >= 31 && root != IntSize.Zero) {
+            Box(Modifier.backdropBlur(root, position)) {
+                WallpaperPatch(blurRadius)
             }
         }
         Box(
@@ -208,40 +248,6 @@ private fun GlassBox(
     }
 }
 
-/** Measures the content at the full root size but reports zero size, placing it at -position. */
-private fun Modifier.backdropBlur(root: IntSize, position: Offset): Modifier =
-    this.layout { measurable, _ ->
-        if (root.width == 0 || root.height == 0) {
-            layout(0, 0) {}
-        } else {
-            val placeable = measurable.measure(Constraints.fixed(root.width, root.height))
-            layout(0, 0) {
-                placeable.place(-position.x.roundToInt(), -position.y.roundToInt())
-            }
-        }
-    }
-
-private fun Modifier.glass(shape: Shape = PillShape, strength: Float = 0.07f): Modifier =
-    this
-        .clip(shape)
-        .background(
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = strength + 0.03f),
-                    Color.White.copy(alpha = strength * 0.45f),
-                ),
-            ),
-        )
-        .border(
-            BorderStroke(
-                1.dp,
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f)),
-                ),
-            ),
-            shape,
-        )
-
 @Composable
 private fun GlassAction(
     label: String,
@@ -257,33 +263,35 @@ private fun GlassAction(
         label = "press",
     )
     val foreground by animateColorAsState(if (enabled) TextMain else Faint, tween(120), label = "action-fg")
-    Text(
-        label,
-        color = foreground,
-        fontSize = 12.sp,
-        modifier = Modifier
+    Frosted(
+        Modifier
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .glass(PillShape, if (emphasized) 0.17f else 0.07f)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled) { onClick() }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    )
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) { onClick() },
+        strength = if (emphasized) 0.17f else 0.07f,
+    ) {
+        Text(
+            label,
+            color = foreground,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
 }
 
 @Composable
 private fun GlassChoice(label: String, selected: Boolean, onClick: () -> Unit) {
     val foreground by animateColorAsState(if (selected) TextMain else Faint, tween(160), label = "choice-fg")
     val strength by animateFloatAsState(if (selected) 0.16f else 0.02f, tween(160), label = "choice-bg")
-    Text(
-        label,
-        color = foreground,
-        modifier = Modifier
-            .glass(PillShape, strength)
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    )
+    Frosted(Modifier.clickable { onClick() }, strength = strength) {
+        Text(
+            label,
+            color = foreground,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
 }
 
 @Composable
@@ -346,26 +354,28 @@ private fun EndpointChip(controller: ServerController, modifier: Modifier = Modi
         }
     }
     val color by animateColorAsState(if (alive == false) Faint else TextMain, tween(200), label = "endpoint")
-    Row(
-        modifier
-            .glass(PillShape, 0.06f)
-            .clickable {
-                clipboard.setText(AnnotatedString(controller.agentPrompt()))
-                copied = true
-            }
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Frosted(
+        modifier.clickable {
+            clipboard.setText(AnnotatedString(controller.agentPrompt()))
+            copied = true
+        },
+        strength = 0.06f,
     ) {
-        Text(
-            controller.endpoint.value.ifEmpty { "not running" },
-            color = color,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        AnimatedContent(targetState = if (copied) "copied" else if (alive == false) "offline" else "", label = "chip-note") { note ->
-            if (note.isNotEmpty()) Text("  $note", color = Faint, fontSize = 11.sp)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                controller.endpoint.value.ifEmpty { "not running" },
+                color = color,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            AnimatedContent(targetState = if (copied) "copied" else if (alive == false) "offline" else "", label = "chip-note") { note ->
+                if (note.isNotEmpty()) Text("  $note", color = Faint, fontSize = 11.sp)
+            }
         }
     }
 }
