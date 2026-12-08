@@ -22,6 +22,8 @@ import kotlin.concurrent.thread
 
 data class ProcInfo(val id: String, val command: String, val alive: Boolean, val startedAt: Long)
 
+data class LiveProc(val pid: Int, val name: String, val detail: String)
+
 class ServerController(private val context: Context, private val prefs: Prefs) : McpTools {
 
     val lines = mutableStateListOf<String>()
@@ -256,6 +258,64 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
 
     override fun listProcesses(): List<ProcInfo> =
         managed.values.sortedBy { it.id }.map { ProcInfo(it.id, it.command, it.alive, it.startedAt) }
+
+    /** Everything in this app's process tree: proot, its shells, cloudflared, apt, ... */
+    fun liveProcesses(): List<LiveProc> {
+        val myPid = android.os.Process.myPid()
+        val myUid = android.os.Process.myUid()
+        class Entry(val pid: Int, val ppid: Int, val argv: List<String>)
+        val entries = mutableListOf<Entry>()
+        File("/proc").listFiles()?.forEach { dir ->
+            val pid = dir.name.toIntOrNull() ?: return@forEach
+            try {
+                val stat = File(dir, "stat").readText()
+                val ppid = stat.substringAfterLast(")").trim().split(" ").getOrNull(1)?.toIntOrNull()
+                    ?: return@forEach
+                val uid = File(dir, "status").readLines().firstOrNull { it.startsWith("Uid:") }
+                    ?.split(Regex("\\s+"))?.getOrNull(1)?.toIntOrNull()
+                if (uid != myUid) return@forEach
+                val argv = File(dir, "cmdline").readBytes().toString(Charsets.UTF_8)
+                    .split('\u0000').filter { it.isNotEmpty() }
+                if (argv.isEmpty()) return@forEach
+                entries += Entry(pid, ppid, argv)
+            } catch (_: Exception) {
+            }
+        }
+        val keep = mutableSetOf(myPid)
+        var changed = true
+        while (changed) {
+            changed = false
+            entries.forEach { e ->
+                if (e.ppid in keep && e.pid !in keep) {
+                    keep += e.pid
+                    changed = true
+                }
+            }
+        }
+        return entries.filter { it.pid in keep && it.pid != myPid }
+            .map { describe(it.pid, it.argv) }
+            .sortedBy { it.pid }
+    }
+
+    private fun describe(pid: Int, argv: List<String>): LiveProc {
+        val cmd = argv.joinToString(" ")
+        val name = when {
+            cmd.contains("cloudflared") -> "cloudflared"
+            cmd.contains("dpkg") -> "dpkg"
+            Regex("(^|/)apt(-get)?( |$)").containsMatchIn(cmd) -> "apt"
+            argv.first().endsWith("/proot") || argv.first() == "proot" -> "proot"
+            argv.first().contains("bash") || argv.first().endsWith("/sh") -> "shell"
+            else -> File(argv.first()).name.ifEmpty { "proc" }
+        }
+        val detail = when (name) {
+            "cloudflared" -> "quick tunnel"
+            "proot" -> "linux session"
+            "shell" -> argv.drop(2).joinToString(" ").removePrefix("unset LD_LIBRARY_PATH; ").take(90)
+            "apt", "dpkg" -> argv.drop(1).take(3).joinToString(" ")
+            else -> cmd.take(90)
+        }
+        return LiveProc(pid, name, detail)
+    }
 
     private fun refreshProcesses() {
         processes.clear()

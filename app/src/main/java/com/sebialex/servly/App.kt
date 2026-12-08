@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -93,6 +94,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sebialex.servly.server.LiveProc
 import com.sebialex.servly.server.ResourceStats
 import com.sebialex.servly.server.Resources
 import com.sebialex.servly.server.ServerController
@@ -502,7 +504,14 @@ private fun TerminalActions(controller: ServerController) {
 @Composable
 private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(true) }
-    val hasProcesses = controller.processes.isNotEmpty()
+    var live by remember { mutableStateOf<List<LiveProc>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            live = withContext(Dispatchers.IO) { controller.liveProcesses() }
+            delay(2000)
+        }
+    }
+    val hasProcesses = live.isNotEmpty()
     GlassBox(modifier) {
         Column(Modifier.fillMaxSize().padding(10.dp)) {
             Row(
@@ -519,14 +528,40 @@ private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modi
                 exit = shrinkVertically(spring()) + fadeOut(),
             ) {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(controller.processes) { p ->
-                        Text(
-                            "${p.id}  ${if (p.alive) "run" else "end"}  ${p.command}",
-                            color = if (p.alive) TextMain else Muted,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    items(live, key = { it.pid }) { p ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(Color.White.copy(alpha = 0.08f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(p.name.take(2), color = TextMain, fontSize = 10.sp)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    p.name,
+                                    color = TextMain,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (p.detail.isNotEmpty()) {
+                                    Text(
+                                        p.detail,
+                                        color = Faint,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
