@@ -62,11 +62,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -181,6 +184,22 @@ private fun GlassBox(
         }
     }
 }
+
+/** Fades the top edge of a scrolling list into the panel. */
+private fun Modifier.fadeTop(height: androidx.compose.ui.unit.Dp = 28.dp): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Transparent,
+                1f to Color.Black,
+                startY = 0f,
+                endY = height.toPx(),
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 /** Measures the content at the full root size but reports zero size, placing it at -position. */
 private fun Modifier.backdropBlur(root: IntSize, position: Offset): Modifier =
@@ -404,50 +423,49 @@ private fun ServerScreen(state: ServlyState) {
         Spacer(Modifier.height(8.dp))
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassBox(Modifier.weight(1.25f).fillMaxHeight()) {
-                Column(Modifier.fillMaxSize().padding(10.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(Modifier.weight(1f))
-                        AnimatedVisibility(
-                            controller.lines.isNotEmpty(),
-                            enter = fadeIn() + scaleIn(),
-                            exit = fadeOut() + scaleOut(),
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                GlassAction("copy") { clipboard.setText(AnnotatedString(controller.lines.joinToString("\n"))) }
-                                GlassAction("clear") { controller.clear() }
+                Box(Modifier.fillMaxSize().padding(10.dp)) {
+                    Column(Modifier.fillMaxSize()) {
+                        LazyColumn(Modifier.weight(1f).fadeTop(), state = listState) {
+                            items(controller.lines) { line ->
+                                Text(line, color = TextMain, fontSize = 12.sp)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("$ ", color = Muted)
+                            BasicTextField(
+                                value = input,
+                                onValueChange = { input = it },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                textStyle = TextStyle(color = TextMain, fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                                cursorBrush = SolidColor(TextMain),
+                                decorationBox = { inner ->
+                                    Box {
+                                        if (input.isEmpty()) Text("command", color = Faint)
+                                        inner()
+                                    }
+                                },
+                            )
+                            AnimatedVisibility(input.isNotBlank(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                                Row {
+                                    Spacer(Modifier.width(6.dp))
+                                    GlassAction("run") {
+                                        controller.run(input)
+                                        input = ""
+                                    }
+                                }
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    LazyColumn(Modifier.weight(1f), state = listState) {
-                        items(controller.lines) { line ->
-                            Text(line, color = TextMain, fontSize = 12.sp)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("$ ", color = Muted)
-                        BasicTextField(
-                            value = input,
-                            onValueChange = { input = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            textStyle = TextStyle(color = TextMain, fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                            cursorBrush = SolidColor(TextMain),
-                            decorationBox = { inner ->
-                                Box {
-                                    if (input.isEmpty()) Text("command", color = Faint)
-                                    inner()
-                                }
-                            },
-                        )
-                        AnimatedVisibility(input.isNotBlank(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                            Row {
-                                Spacer(Modifier.width(6.dp))
-                                GlassAction("run") {
-                                    controller.run(input)
-                                    input = ""
-                                }
-                            }
+                    AnimatedVisibility(
+                        controller.lines.isNotEmpty(),
+                        modifier = Modifier.align(Alignment.TopEnd),
+                        enter = fadeIn() + scaleIn(),
+                        exit = fadeOut() + scaleOut(),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            GlassAction("copy") { clipboard.setText(AnnotatedString(controller.lines.joinToString("\n"))) }
+                            GlassAction("clear") { controller.clear() }
                         }
                     }
                 }
@@ -495,7 +513,7 @@ private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modi
     }
 }
 
-private data class Metric(val fraction: Float?, val title: String, val detail: String)
+private data class Metric(val fraction: Float?, val title: String)
 
 @Composable
 private fun ResourcePanel(modifier: Modifier = Modifier) {
@@ -510,14 +528,10 @@ private fun ResourcePanel(modifier: Modifier = Modifier) {
     GlassBox(modifier) {
         val s = stats ?: return@GlassBox
         val metrics = listOf(
-            Metric(
-                s.gpuFraction,
-                "gpu",
-                if (s.gpuClockMhz != null) "${s.gpuClockMhz} / ${s.gpuMaxMhz ?: "?"} MHz" else s.gpuModel ?: "",
-            ),
-            Metric(s.ramFraction, "ram", "${Resources.gb(s.ramUsed)} / ${Resources.gb(s.ramTotal)}"),
-            Metric(s.storageFraction, "storage", "${Resources.gb(s.storageUsed)} / ${Resources.gb(s.storageTotal)}"),
-            Metric(s.batteryFraction, "battery", "${s.battery}%"),
+            Metric(s.gpuFraction, "gpu"),
+            Metric(s.ramFraction, "ram"),
+            Metric(s.storageFraction, "storage"),
+            Metric(s.batteryFraction, "battery"),
         )
         val pager = rememberPagerState(pageCount = { 4 })
         HorizontalPager(pager, Modifier.fillMaxSize().padding(6.dp)) { page ->
@@ -550,9 +564,7 @@ private fun Donut(metric: Metric) {
             )
             if (animated > 0f) {
                 drawArc(
-                    brush = Brush.linearGradient(
-                        listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.45f)),
-                    ),
+                    color = Color.White.copy(alpha = 0.92f),
                     startAngle = -90f,
                     sweepAngle = 360f * animated,
                     useCenter = false,
@@ -562,21 +574,7 @@ private fun Donut(metric: Metric) {
                 )
             }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                metric.fraction?.let { "${(it * 100).roundToInt()}%" } ?: "--",
-                color = TextMain,
-                fontSize = 20.sp,
-            )
-            Text(metric.title, color = Muted, fontSize = 11.sp)
-            Text(
-                metric.detail,
-                color = Faint,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(metric.title, color = TextMain, fontSize = 13.sp)
     }
 }
 
