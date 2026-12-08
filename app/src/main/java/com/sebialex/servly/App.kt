@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -125,7 +126,6 @@ class ServlyState(context: Context) {
     private val app = context.applicationContext as ServlyApp
     val prefs = app.prefs
     val controller = app.controller
-    var screen by mutableStateOf(if (prefs.configured) Screen.Server else Screen.Setup)
 
     init {
         if (prefs.configured) controller.start()
@@ -136,6 +136,7 @@ class ServlyState(context: Context) {
 fun ServlyRoot() {
     val context = LocalContext.current
     val state = remember { ServlyState(context) }
+    var screen by rememberSaveable { mutableStateOf(if (state.prefs.configured) Screen.Server else Screen.Setup) }
     ServlyTheme {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val rootSize = with(LocalDensity.current) {
@@ -151,17 +152,17 @@ fun ServlyRoot() {
                     )
                     Box(Modifier.fillMaxSize().background(ScrimBrush))
                     AnimatedContent(
-                        targetState = state.screen,
+                        targetState = screen,
                         transitionSpec = {
                             (fadeIn(tween(220)) + slideInHorizontally { it / 24 }) togetherWith
                                 (fadeOut(tween(140)) + slideOutHorizontally { -it / 24 })
                         },
                         label = "screen",
-                    ) { screen ->
-                        when (screen) {
-                            Screen.Setup -> SetupScreen(state) { state.screen = Screen.Server }
-                            Screen.Server -> ServerScreen(state)
-                            Screen.Update -> UpdateScreen(state)
+                    ) { target ->
+                        when (target) {
+                            Screen.Setup -> SetupScreen(state) { screen = Screen.Server }
+                            Screen.Server -> ServerScreen(state) { screen = Screen.Update }
+                            Screen.Update -> UpdateScreen(state) { screen = Screen.Server }
                         }
                     }
                 }
@@ -399,9 +400,9 @@ private fun EndpointChip(controller: ServerController, modifier: Modifier = Modi
 }
 
 @Composable
-private fun ServerScreen(state: ServlyState) {
+private fun ServerScreen(state: ServlyState, onUpdate: () -> Unit) {
     val controller = state.controller
-    var input by remember { mutableStateOf("") }
+    var input by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     LaunchedEffect(controller.lines.size) {
         if (controller.lines.isNotEmpty()) listState.animateScrollToItem(controller.lines.lastIndex)
@@ -419,7 +420,7 @@ private fun ServerScreen(state: ServlyState) {
             AnimatedVisibility(!controller.running.value, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
                 GlassAction("start", emphasized = true) { controller.start() }
             }
-            GlassAction("update") { state.screen = Screen.Update }
+            GlassAction("update") { onUpdate() }
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -588,7 +589,7 @@ private fun Donut(metric: Metric) {
 }
 
 @Composable
-private fun UpdateScreen(state: ServlyState) {
+private fun UpdateScreen(state: ServlyState, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val installed = remember { UpdateChecker.installedVersionCode(context) }
@@ -632,7 +633,7 @@ private fun UpdateScreen(state: ServlyState) {
         GlassBox(Modifier.widthIn(max = 640.dp).fillMaxHeight()) {
             Column(Modifier.fillMaxSize().padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlassAction("back") { state.screen = Screen.Server }
+                    GlassAction("back") { onBack() }
                     val pending = latest
                     GlassAction(
                         when {
