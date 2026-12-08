@@ -65,8 +65,9 @@ class CloudflaredTunnel(
     }
 
     fun stop() {
-        process?.let { killTree(it.pid().toInt()) }
+        process?.destroy()
         process = null
+        killStrayTunnel()
     }
 
     fun isProcessAlive(): Boolean = process?.isAlive == true
@@ -83,28 +84,6 @@ class CloudflaredTunnel(
                 if (uid != myUid) return@forEach
                 val cmd = File(dir, "cmdline").readBytes().toString(Charsets.UTF_8)
                 if (cmd.contains("cloudflared")) android.os.Process.sendSignal(pid, 9)
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun killTree(rootPid: Int) {
-        val children = mutableMapOf<Int, MutableList<Int>>()
-        File("/proc").listFiles()?.forEach { dir ->
-            val pid = dir.name.toIntOrNull() ?: return@forEach
-            try {
-                val ppid = File(dir, "stat").readText().substringAfterLast(")").trim().split(" ")
-                    .getOrNull(1)?.toIntOrNull() ?: return@forEach
-                children.getOrPut(ppid) { mutableListOf() } += pid
-            } catch (_: Exception) {
-            }
-        }
-        val stack = ArrayDeque<Int>().apply { add(rootPid) }
-        while (stack.isNotEmpty()) {
-            val pid = stack.removeLast()
-            children[pid]?.forEach { stack += it }
-            try {
-                android.os.Process.sendSignal(pid, 9)
             } catch (_: Exception) {
             }
         }
