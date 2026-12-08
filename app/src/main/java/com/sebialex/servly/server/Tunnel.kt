@@ -44,18 +44,18 @@ class CloudflaredTunnel(
                 process = p
                 p.inputStream.bufferedReader().forEachLine { line ->
                     val text = line.trim()
-                    // cloudflared is chatty at startup; keep the URL and real problems only.
-                    val interesting = text.contains("trycloudflare.com") ||
-                        text.contains("ERR", ignoreCase = true) ||
-                        text.contains("failed", ignoreCase = true) ||
-                        text.contains("error", ignoreCase = true)
-                    if (!interesting) return@forEachLine
-                    onLog(text)
-                    urlRegex.findAll(text)
+                    // cloudflared is chatty at startup; keep the tunnel URL and hard failures only.
+                    val url = urlRegex.findAll(text)
                         .map { it.value }
                         .filterNot { it in notTunnelUrls }
                         .lastOrNull()
-                        ?.let { onUrl(it) }
+                    when {
+                        url != null -> {
+                            onLog("tunnel: $url")
+                            onUrl(url)
+                        }
+                        text.contains("ERR") || text.contains("failed", ignoreCase = true) -> onLog(text)
+                    }
                 }
             } catch (e: Exception) {
                 onLog("tunnel failed: ${e.message}")

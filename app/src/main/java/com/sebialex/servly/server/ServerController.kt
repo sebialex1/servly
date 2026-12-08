@@ -145,7 +145,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
             val alive = tunnel?.isProcessAlive() == true && reachable(url)
             tunnelAlive.value = alive
             if (last != alive) {
-                append(if (alive) "tunnel check: reachable" else "tunnel check: not reachable ($url)")
+                if (!alive) append("tunnel check: not reachable ($url)")
                 last = alive
             }
         }
