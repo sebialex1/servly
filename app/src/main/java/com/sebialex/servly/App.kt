@@ -534,8 +534,9 @@ private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modi
                 enter = expandVertically(spring()) + fadeIn(),
                 exit = shrinkVertically(spring()) + fadeOut(),
             ) {
+                val groups = live.groupBy { it.name }.values.map { list -> list.first().name to list.size }
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(live, key = { it.pid }) { p ->
+                    items(groups, key = { it.first }) { (name, count) ->
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -548,19 +549,23 @@ private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modi
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Image(
-                                    painter = painterResource(iconFor(p.name)),
+                                    painter = painterResource(iconFor(name)),
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                p.name,
+                                name,
+                                modifier = Modifier.weight(1f),
                                 color = TextMain,
                                 fontSize = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (count > 1) {
+                                Text("$count", color = Faint, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
