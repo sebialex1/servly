@@ -1,6 +1,7 @@
 package com.sebialex.servly
 
 import android.content.Context
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -26,6 +27,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,36 +47,49 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sebialex.servly.server.ServerController
 import com.sebialex.servly.update.Release
 import com.sebialex.servly.update.UpdateChecker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private val TextMain = Color(0xFFEDEDEF)
 private val Muted = Color(0xA8FFFFFF)
@@ -81,6 +97,12 @@ private val Faint = Color(0x66FFFFFF)
 
 private val PanelShape = RoundedCornerShape(18.dp)
 private val PillShape = RoundedCornerShape(50)
+
+private val ScrimBrush = Brush.verticalGradient(
+    listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.55f)),
+)
+
+private val LocalRootSize = staticCompositionLocalOf { IntSize.Zero }
 
 enum class Screen { Setup, Server, Update }
 
@@ -100,41 +122,106 @@ fun ServlyRoot() {
     val context = LocalContext.current
     val state = remember { ServlyState(context) }
     ServlyTheme {
-        Box(Modifier.fillMaxSize()) {
-            Image(
-                painter = painterResource(R.drawable.bg_servly),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.55f)),
-                        ),
-                    ),
-            )
-            AnimatedContent(
-                targetState = state.screen,
-                transitionSpec = {
-                    (fadeIn(tween(220)) + slideInHorizontally { it / 24 }) togetherWith
-                        (fadeOut(tween(140)) + slideOutHorizontally { -it / 24 })
-                },
-                label = "screen",
-            ) { screen ->
-                when (screen) {
-                    Screen.Setup -> SetupScreen(state) { state.screen = Screen.Server }
-                    Screen.Server -> ServerScreen(state)
-                    Screen.Update -> UpdateScreen(state)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val rootSize = with(LocalDensity.current) {
+                IntSize(maxWidth.roundToPx(), maxHeight.roundToPx())
+            }
+            CompositionLocalProvider(LocalRootSize provides rootSize) {
+                Box(Modifier.fillMaxSize()) {
+                    Image(
+                        painter = painterResource(R.drawable.bg_servly),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(Modifier.fillMaxSize().background(ScrimBrush))
+                    AnimatedContent(
+                        targetState = state.screen,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInHorizontally { it / 24 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutHorizontally { -it / 24 })
+                        },
+                        label = "screen",
+                    ) { screen ->
+                        when (screen) {
+                            Screen.Setup -> SetupScreen(state) { state.screen = Screen.Server }
+                            Screen.Server -> ServerScreen(state)
+                            Screen.Update -> UpdateScreen(state)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-private fun Modifier.glass(shape: androidx.compose.ui.graphics.Shape = PanelShape, strength: Float = 0.09f): Modifier =
+/** A frosted panel: it shows the wallpaper behind it, blurred and clipped to its shape. */
+@Composable
+private fun GlassBox(
+    modifier: Modifier = Modifier,
+    shape: Shape = PanelShape,
+    strength: Float = 0.09f,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    var position by remember { mutableStateOf(Offset.Zero) }
+    val root = LocalRootSize.current
+    Box(
+        modifier
+            .clip(shape)
+            .onGloballyPositioned { position = it.positionInRoot() }
+            .border(
+                BorderStroke(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f)),
+                    ),
+                ),
+                shape,
+            ),
+    ) {
+        if (Build.VERSION.SDK_INT >= 31 && root != IntSize.Zero) {
+            Box(
+                Modifier.backdropBlur(root, position),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.bg_servly),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().blur(20.dp),
+                )
+                Box(Modifier.fillMaxSize().background(ScrimBrush))
+            }
+        }
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = strength + 0.03f),
+                            Color.White.copy(alpha = strength * 0.45f),
+                        ),
+                    ),
+                ),
+        )
+        content()
+    }
+}
+
+/** Measures the content at the full root size but reports zero size, placing it at -position. */
+private fun Modifier.backdropBlur(root: IntSize, position: Offset): Modifier =
+    this.layout { measurable, _ ->
+        if (root.width == 0 || root.height == 0) {
+            layout(0, 0) {}
+        } else {
+            val placeable = measurable.measure(Constraints.fixed(root.width, root.height))
+            layout(0, 0) {
+                placeable.place(-position.x.roundToInt(), -position.y.roundToInt())
+            }
+        }
+    }
+
+private fun Modifier.glass(shape: Shape = PillShape, strength: Float = 0.07f): Modifier =
     this
         .clip(shape)
         .background(
@@ -214,38 +301,34 @@ private fun SetupScreen(state: ServlyState, onStart: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     var tunnel by remember { mutableStateOf(state.prefs.tunnel) }
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier
-                .widthIn(max = 480.dp)
-                .glass()
-                .animateContentSize(spring())
-                .padding(20.dp),
-        ) {
-            Text("servly", style = MaterialTheme.typography.titleLarge, color = TextMain)
-            Spacer(Modifier.height(4.dp))
-            Text("linux on your phone, reachable by agents.", color = Muted, fontSize = 13.sp)
-            Spacer(Modifier.height(24.dp))
-            Text("access", color = Faint, fontSize = 11.sp)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassChoice("cloudflare tunnel", tunnel) { tunnel = true }
-                GlassChoice("local ip", !tunnel) { tunnel = false }
-            }
-            Spacer(Modifier.height(20.dp))
-            Text("key", color = Faint, fontSize = 11.sp)
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val key = state.prefs.apiKey
-                Text(key.take(8) + "..." + key.takeLast(4), color = TextMain, fontSize = 13.sp)
-                Spacer(Modifier.width(10.dp))
-                GlassAction("copy") { clipboard.setText(AnnotatedString(key)) }
-            }
-            Spacer(Modifier.height(24.dp))
-            GlassAction("start", emphasized = true) {
-                state.prefs.tunnel = tunnel
-                state.prefs.configured = true
-                state.controller.start()
-                onStart()
+        GlassBox(Modifier.widthIn(max = 480.dp)) {
+            Column(Modifier.animateContentSize(spring()).padding(20.dp)) {
+                Text("servly", style = MaterialTheme.typography.titleLarge, color = TextMain)
+                Spacer(Modifier.height(4.dp))
+                Text("linux on your phone, reachable by agents.", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(24.dp))
+                Text("access", color = Faint, fontSize = 11.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassChoice("cloudflare tunnel", tunnel) { tunnel = true }
+                    GlassChoice("local ip", !tunnel) { tunnel = false }
+                }
+                Spacer(Modifier.height(20.dp))
+                Text("key", color = Faint, fontSize = 11.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val key = state.prefs.apiKey
+                    Text(key.take(8) + "..." + key.takeLast(4), color = TextMain, fontSize = 13.sp)
+                    Spacer(Modifier.width(10.dp))
+                    GlassAction("copy") { clipboard.setText(AnnotatedString(key)) }
+                }
+                Spacer(Modifier.height(24.dp))
+                GlassAction("start", emphasized = true) {
+                    state.prefs.tunnel = tunnel
+                    state.prefs.configured = true
+                    state.controller.start()
+                    onStart()
+                }
             }
         }
     }
@@ -253,11 +336,23 @@ private fun SetupScreen(state: ServlyState, onStart: () -> Unit) {
 
 @Composable
 private fun EndpointChip(controller: ServerController, modifier: Modifier = Modifier) {
+    val clipboard = LocalClipboardManager.current
     val alive = controller.tunnelAlive.value
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1200)
+            copied = false
+        }
+    }
     val color by animateColorAsState(if (alive == false) Faint else TextMain, tween(200), label = "endpoint")
     Row(
         modifier
             .glass(PillShape, 0.06f)
+            .clickable {
+                clipboard.setText(AnnotatedString(controller.agentPrompt()))
+                copied = true
+            }
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -269,8 +364,8 @@ private fun EndpointChip(controller: ServerController, modifier: Modifier = Modi
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        AnimatedVisibility(alive == false, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-            Text("  offline", color = Faint, fontSize = 11.sp)
+        AnimatedContent(targetState = if (copied) "copied" else if (alive == false) "offline" else "", label = "chip-note") { note ->
+            if (note.isNotEmpty()) Text("  $note", color = Faint, fontSize = 11.sp)
         }
     }
 }
@@ -291,48 +386,63 @@ private fun ServerScreen(state: ServlyState) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             EndpointChip(controller, Modifier.weight(1f))
-            GlassAction("copy prompt") { clipboard.setText(AnnotatedString(controller.agentPrompt())) }
-            GlassAction(if (controller.running.value) "stop" else "start", emphasized = !controller.running.value) {
-                if (controller.running.value) controller.stop() else controller.start()
+            AnimatedVisibility(controller.running.value, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                GlassAction("stop") { controller.stop() }
+            }
+            AnimatedVisibility(!controller.running.value, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                GlassAction("start", emphasized = true) { controller.start() }
             }
             GlassAction("update") { state.screen = Screen.Update }
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1.25f).fillMaxHeight().glass().padding(10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("commands", color = Faint, fontSize = 11.sp)
-                    Spacer(Modifier.weight(1f))
-                    GlassAction("copy") { clipboard.setText(AnnotatedString(controller.lines.joinToString("\n"))) }
-                    Spacer(Modifier.width(4.dp))
-                    GlassAction("clear") { controller.clear() }
-                }
-                Spacer(Modifier.height(6.dp))
-                LazyColumn(Modifier.weight(1f), state = listState) {
-                    items(controller.lines) { line ->
-                        Text(line, color = TextMain, fontSize = 12.sp)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("$ ", color = Muted)
-                    BasicTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        textStyle = TextStyle(color = TextMain, fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                        cursorBrush = SolidColor(TextMain),
-                        decorationBox = { inner ->
-                            Box {
-                                if (input.isEmpty()) Text("command", color = Faint)
-                                inner()
+            GlassBox(Modifier.weight(1.25f).fillMaxHeight()) {
+                Column(Modifier.fillMaxSize().padding(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("commands", color = Faint, fontSize = 11.sp)
+                        Spacer(Modifier.weight(1f))
+                        AnimatedVisibility(
+                            controller.lines.isNotEmpty(),
+                            enter = fadeIn() + scaleIn(),
+                            exit = fadeOut() + scaleOut(),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                GlassAction("copy") { clipboard.setText(AnnotatedString(controller.lines.joinToString("\n"))) }
+                                GlassAction("clear") { controller.clear() }
                             }
-                        },
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    GlassAction("run") {
-                        controller.run(input)
-                        input = ""
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    LazyColumn(Modifier.weight(1f), state = listState) {
+                        items(controller.lines) { line ->
+                            Text(line, color = TextMain, fontSize = 12.sp)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("$ ", color = Muted)
+                        BasicTextField(
+                            value = input,
+                            onValueChange = { input = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            textStyle = TextStyle(color = TextMain, fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                            cursorBrush = SolidColor(TextMain),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (input.isEmpty()) Text("command", color = Faint)
+                                    inner()
+                                }
+                            },
+                        )
+                        AnimatedVisibility(input.isNotBlank(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                            Row {
+                                Spacer(Modifier.width(6.dp))
+                                GlassAction("run") {
+                                    controller.run(input)
+                                    input = ""
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -344,30 +454,32 @@ private fun ServerScreen(state: ServlyState) {
 @Composable
 private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(true) }
-    Column(modifier.glass().padding(10.dp)) {
-        Row(
-            Modifier.fillMaxWidth().clickable { open = !open },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("processes", color = Faint, fontSize = 11.sp)
-            Spacer(Modifier.weight(1f))
-            Chevron(open)
-        }
-        AnimatedVisibility(
-            open,
-            modifier = Modifier.weight(1f),
-            enter = expandVertically(spring()) + fadeIn(),
-            exit = shrinkVertically(spring()) + fadeOut(),
-        ) {
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(controller.processes) { p ->
-                    Text(
-                        "${p.id}  ${if (p.alive) "run" else "end"}  ${p.command}",
-                        color = if (p.alive) TextMain else Muted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+    GlassBox(modifier) {
+        Column(Modifier.fillMaxSize().padding(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { open = !open },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("processes", color = Faint, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                Chevron(open)
+            }
+            AnimatedVisibility(
+                open,
+                modifier = Modifier.weight(1f),
+                enter = expandVertically(spring()) + fadeIn(),
+                exit = shrinkVertically(spring()) + fadeOut(),
+            ) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(controller.processes) { p ->
+                        Text(
+                            "${p.id}  ${if (p.alive) "run" else "end"}  ${p.command}",
+                            color = if (p.alive) TextMain else Muted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -383,67 +495,59 @@ private fun UpdateScreen(state: ServlyState) {
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier
-                .widthIn(max = 640.dp)
-                .fillMaxHeight()
-                .glass()
-                .padding(14.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                GlassAction("back") { state.screen = Screen.Server }
-                Spacer(Modifier.width(10.dp))
-                Text("update", color = Faint, fontSize = 11.sp)
-                Spacer(Modifier.weight(1f))
-                Text("v${UpdateChecker.installedVersionName(context)}", color = Muted, fontSize = 11.sp)
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                GlassAction(if (busy) "checking..." else "check", enabled = !busy) {
-                    scope.launch {
-                        busy = true
-                        status = ""
-                        try {
-                            val all = withContext(Dispatchers.IO) { UpdateChecker.fetchReleases() }
-                            releases = all.filter { it.versionCode != null }
-                            status = if (UpdateChecker.latest(all, installed) == null) "up to date" else "update available"
-                        } catch (e: Exception) {
-                            status = e.message ?: "check failed"
+        GlassBox(Modifier.widthIn(max = 640.dp).fillMaxHeight()) {
+            Column(Modifier.fillMaxSize().padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassAction("back") { state.screen = Screen.Server }
+                    GlassAction(if (busy) "checking..." else "check", enabled = !busy) {
+                        scope.launch {
+                            busy = true
+                            status = ""
+                            try {
+                                val all = withContext(Dispatchers.IO) { UpdateChecker.fetchReleases() }
+                                releases = all.filter { it.versionCode != null }
+                                status = if (UpdateChecker.latest(all, installed) == null) "up to date" else "update available"
+                            } catch (e: Exception) {
+                                status = e.message ?: "check failed"
+                            }
+                            busy = false
                         }
-                        busy = false
                     }
+                    AnimatedContent(targetState = status, label = "status") { text ->
+                        if (text.isNotEmpty()) Text(text, color = Muted, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text("v${UpdateChecker.installedVersionName(context)}", color = Muted, fontSize = 11.sp)
                 }
-                Spacer(Modifier.width(10.dp))
-                Text(status, color = Muted, fontSize = 11.sp)
-            }
-            Spacer(Modifier.height(6.dp))
-            LazyColumn(Modifier.weight(1f)) {
-                items(releases) { r ->
-                    val code = r.versionCode
-                    val newer = code != null && code > installed
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "${r.tag}  ${code ?: ""}",
-                            modifier = Modifier.weight(1f),
-                            color = if (newer) TextMain else Faint,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (newer && r.apkUrl != null) {
-                            GlassAction("install", enabled = !busy) {
-                                scope.launch {
-                                    busy = true
-                                    try {
-                                        val file = withContext(Dispatchers.IO) { UpdateChecker.download(context, r) }
-                                        UpdateChecker.install(context, file)
-                                    } catch (e: Exception) {
-                                        status = e.message ?: "download failed"
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.weight(1f)) {
+                    items(releases) { r ->
+                        val code = r.versionCode
+                        val newer = code != null && code > installed
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "${r.tag}  ${code ?: ""}",
+                                modifier = Modifier.weight(1f),
+                                color = if (newer) TextMain else Faint,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            AnimatedVisibility(newer && r.apkUrl != null, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                                GlassAction("install", enabled = !busy) {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            val file = withContext(Dispatchers.IO) { UpdateChecker.download(context, r) }
+                                            UpdateChecker.install(context, file)
+                                        } catch (e: Exception) {
+                                            status = e.message ?: "download failed"
+                                        }
+                                        busy = false
                                     }
-                                    busy = false
                                 }
                             }
                         }
