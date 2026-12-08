@@ -112,7 +112,7 @@ fun ServlyRoot() {
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.30f)),
+                            listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.55f)),
                         ),
                     ),
             )
