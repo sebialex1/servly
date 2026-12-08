@@ -1,4 +1,8 @@
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
 import java.io.File
+import java.util.Base64
+import javax.imageio.ImageIO
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 val launcherIconSource = layout.projectDirectory.file("src/main/icon/launcher.png.enc")
@@ -74,17 +78,17 @@ val generateLauncherIcon = tasks.register("generateLauncherIcon") {
     outputs.dir(launcherResDir)
     doLast {
         val key = "s3rvly-icon".toByteArray()
-        val raw = java.util.Base64.getDecoder().decode(
+        val raw = Base64.getDecoder().decode(
             launcherIconSource.asFile.readText().filterNot { it.isWhitespace() },
         )
         val png = ByteArray(raw.size) { i -> (raw[i].toInt() xor key[i % key.size].toInt()).toByte() }
-        val source = javax.imageio.ImageIO.read(png.inputStream())
+        val source = ImageIO.read(png.inputStream())
         val out = launcherResDir.get().asFile
 
-        fun scaled(size: Int): java.awt.image.BufferedImage {
-            val image = java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        fun scaled(size: Int): BufferedImage {
+            val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
             val g = image.createGraphics()
-            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
             g.drawImage(source, 0, 0, size, size, null)
             g.dispose()
             return image
@@ -93,18 +97,18 @@ val generateLauncherIcon = tasks.register("generateLauncherIcon") {
         mapOf("mdpi" to 48, "hdpi" to 72, "xhdpi" to 96, "xxhdpi" to 144, "xxxhdpi" to 192)
             .forEach { (density, size) ->
                 val dir = File(out, "mipmap-$density").apply { mkdirs() }
-                javax.imageio.ImageIO.write(scaled(size), "png", File(dir, "ic_launcher.png"))
+                ImageIO.write(scaled(size), "png", File(dir, "ic_launcher.png"))
             }
 
         val canvas = 432
-        val foreground = java.awt.image.BufferedImage(canvas, canvas, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val foreground = BufferedImage(canvas, canvas, BufferedImage.TYPE_INT_ARGB)
         val g = foreground.createGraphics()
-        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         val inner = (canvas * 0.62).toInt()
         g.drawImage(source, (canvas - inner) / 2, (canvas - inner) / 2, inner, inner, null)
         g.dispose()
         File(out, "mipmap-xxxhdpi").mkdirs()
-        javax.imageio.ImageIO.write(foreground, "png", File(out, "mipmap-xxxhdpi/ic_launcher_foreground.png"))
+        ImageIO.write(foreground, "png", File(out, "mipmap-xxxhdpi/ic_launcher_foreground.png"))
     }
 }
 
