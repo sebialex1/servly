@@ -46,6 +46,7 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
                 log("installing bionic userland...")
                 extractBootstrap()
             }
+            fixExecutables()
             File(rootfs, home).mkdirs()
             File(rootfs, "$prefix/tmp").mkdirs()
             File(rootfs, "/data/data/com.termux/cache/apt/archives/partial").mkdirs()
@@ -114,7 +115,10 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
                 }
                 target.parentFile?.mkdirs()
                 target.outputStream().use { out -> zip.copyTo(out) }
-                if (name.startsWith("bin/") || name.contains(".so")) target.setExecutable(true)
+                // ZipInputStream does not expose Unix modes: mark the executables by location.
+                if (name.startsWith("bin/") || name.startsWith("lib/apt/") || name.startsWith("libexec/") || name.contains(".so")) {
+                    target.setExecutable(true)
+                }
             }
         }
         for ((linkTarget, linkPath) in symlinks) {
@@ -140,6 +144,19 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
         File(rootfs, "etc").mkdirs()
         File(rootfs, "etc/resolv.conf").writeText(list.joinToString("\n") { "nameserver $it" } + "\n")
         File(rootfs, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
+    }
+
+    /** Older installs were extracted before apt's method binaries got their exec bit. */
+    private fun fixExecutables() {
+        val marker = File(base, ".exec-ok")
+        if (marker.exists()) return
+        rootfs.walkTopDown().forEach { file ->
+            val path = file.path
+            if (file.isFile && (path.contains("/bin/") || path.contains("/lib/apt/") || path.contains("/libexec/") || path.endsWith(".so"))) {
+                file.setExecutable(true)
+            }
+        }
+        marker.writeText("1")
     }
 
     private fun copyAsset(path: String, target: File) {        if (target.exists() && target.length() > 0) return

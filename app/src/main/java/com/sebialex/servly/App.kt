@@ -192,20 +192,25 @@ private fun GlassBox(
     }
 }
 
-/** Fades the top edge of a scrolling list into the panel. */
-private fun Modifier.fadeTop(height: androidx.compose.ui.unit.Dp = 28.dp): Modifier = this
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
-        drawContent()
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to Color.Transparent,
-                1f to Color.Black,
-                startY = 0f,
-                endY = height.toPx(),
-            ),
-            blendMode = BlendMode.DstIn,
-        )
+/** Fades the top edge of a scrolling list into the panel, but only once it is scrolled. */
+private fun Modifier.fadeTop(height: androidx.compose.ui.unit.Dp): Modifier =
+    if (height <= 0.dp) {
+        this
+    } else {
+        this
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        1f to Color.Black,
+                        startY = 0f,
+                        endY = height.toPx(),
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
     }
 
 /** Measures the content at the full root size but reports zero size, placing it at -position. */
@@ -433,7 +438,7 @@ private fun ServerScreen(state: ServlyState, onUpdate: () -> Unit) {
             GlassBox(Modifier.weight(1.25f).fillMaxHeight()) {
                 Box(Modifier.fillMaxSize().padding(10.dp)) {
                     Column(Modifier.fillMaxSize()) {
-                        LazyColumn(Modifier.weight(1f).fadeTop(), state = listState) {
+                        LazyColumn(Modifier.weight(1f).fadeTop(if (listState.canScrollBackward) 28.dp else 0.dp), state = listState) {
                             items(controller.lines) { line ->
                                 Text(line, color = TextMain, fontSize = 12.sp)
                             }

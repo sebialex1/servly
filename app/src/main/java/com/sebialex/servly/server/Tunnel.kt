@@ -43,8 +43,15 @@ class CloudflaredTunnel(
                 val p = builder.redirectErrorStream(true).start()
                 process = p
                 p.inputStream.bufferedReader().forEachLine { line ->
-                    onLog(line)
-                    urlRegex.findAll(line)
+                    val text = line.trim()
+                    // cloudflared is chatty at startup; keep the URL and real problems only.
+                    val interesting = text.contains("trycloudflare.com") ||
+                        text.contains("ERR", ignoreCase = true) ||
+                        text.contains("failed", ignoreCase = true) ||
+                        text.contains("error", ignoreCase = true)
+                    if (!interesting) return@forEachLine
+                    onLog(text)
+                    urlRegex.findAll(text)
                         .map { it.value }
                         .filterNot { it in notTunnelUrls }
                         .lastOrNull()
