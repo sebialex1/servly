@@ -265,7 +265,9 @@ private fun Frosted(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = strength + 0.03f),
+                            // Inside an already frosted panel a second blur is invisible and
+                            // expensive, so nested pills get a stronger tint instead.
+                            Color.White.copy(alpha = if (depth == 0) strength + 0.03f else strength + 0.09f),
                             Color.White.copy(alpha = strength * 0.45f),
                         ),
                     ),
@@ -429,6 +431,7 @@ private fun ServerScreen(state: ServlyState) {
                                 Text(line, color = TextMain, fontSize = 12.sp)
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("$ ", color = Muted)
                             BasicTextField(
