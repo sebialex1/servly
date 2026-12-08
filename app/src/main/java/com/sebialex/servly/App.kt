@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +43,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
@@ -61,10 +64,13 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -83,6 +89,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sebialex.servly.server.ResourceStats
+import com.sebialex.servly.server.Resources
 import com.sebialex.servly.server.ServerController
 import com.sebialex.servly.update.Release
 import com.sebialex.servly.update.UpdateChecker
@@ -315,15 +323,11 @@ private fun SetupScreen(state: ServlyState, onStart: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Text("linux on your phone, reachable by agents.", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(24.dp))
-                Text("access", color = Faint, fontSize = 11.sp)
-                Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     GlassChoice("cloudflare tunnel", tunnel) { tunnel = true }
                     GlassChoice("local ip", !tunnel) { tunnel = false }
                 }
                 Spacer(Modifier.height(20.dp))
-                Text("key", color = Faint, fontSize = 11.sp)
-                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val key = state.prefs.apiKey
                     Text(key.take(8) + "..." + key.takeLast(4), color = TextMain, fontSize = 13.sp)
@@ -346,18 +350,11 @@ private fun SetupScreen(state: ServlyState, onStart: () -> Unit) {
 private fun EndpointChip(controller: ServerController, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboardManager.current
     val alive = controller.tunnelAlive.value
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1200)
-            copied = false
-        }
-    }
+    val ready = controller.endpoint.value.isNotEmpty()
     val color by animateColorAsState(if (alive == false) Faint else TextMain, tween(200), label = "endpoint")
     Frosted(
-        modifier.clickable {
+        modifier.clickable(enabled = ready) {
             clipboard.setText(AnnotatedString(controller.agentPrompt()))
-            copied = true
         },
         strength = 0.06f,
     ) {
@@ -373,8 +370,8 @@ private fun EndpointChip(controller: ServerController, modifier: Modifier = Modi
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            AnimatedContent(targetState = if (copied) "copied" else if (alive == false) "offline" else "", label = "chip-note") { note ->
-                if (note.isNotEmpty()) Text("  $note", color = Faint, fontSize = 11.sp)
+            AnimatedVisibility(alive == false, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                Text("  offline", color = Faint, fontSize = 11.sp)
             }
         }
     }
@@ -409,7 +406,6 @@ private fun ServerScreen(state: ServlyState) {
             GlassBox(Modifier.weight(1.25f).fillMaxHeight()) {
                 Column(Modifier.fillMaxSize().padding(10.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("commands", color = Faint, fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
                         AnimatedVisibility(
                             controller.lines.isNotEmpty(),
@@ -456,7 +452,10 @@ private fun ServerScreen(state: ServlyState) {
                     }
                 }
             }
-            ProcessPanel(controller, Modifier.weight(0.75f).fillMaxHeight())
+            Column(Modifier.weight(0.75f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ResourcePanel(Modifier.weight(1f).fillMaxWidth())
+                ProcessPanel(controller, Modifier.weight(1f).fillMaxWidth())
+            }
         }
     }
 }
@@ -464,18 +463,18 @@ private fun ServerScreen(state: ServlyState) {
 @Composable
 private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(true) }
+    val hasProcesses = controller.processes.isNotEmpty()
     GlassBox(modifier) {
         Column(Modifier.fillMaxSize().padding(10.dp)) {
             Row(
-                Modifier.fillMaxWidth().clickable { open = !open },
+                Modifier.fillMaxWidth().clickable(enabled = hasProcesses) { open = !open },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("processes", color = Faint, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
-                Chevron(open)
+                if (hasProcesses) Chevron(open)
             }
             AnimatedVisibility(
-                open,
+                open && hasProcesses,
                 modifier = Modifier.weight(1f),
                 enter = expandVertically(spring()) + fadeIn(),
                 exit = shrinkVertically(spring()) + fadeOut(),
@@ -496,32 +495,147 @@ private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modi
     }
 }
 
+private data class Metric(val fraction: Float?, val title: String, val detail: String)
+
+@Composable
+private fun ResourcePanel(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var stats by remember { mutableStateOf<ResourceStats?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            stats = withContext(Dispatchers.IO) { Resources.read(context) }
+            delay(2000)
+        }
+    }
+    GlassBox(modifier) {
+        val s = stats ?: return@GlassBox
+        val metrics = listOf(
+            Metric(
+                s.gpuFraction,
+                "gpu",
+                if (s.gpuClockMhz != null) "${s.gpuClockMhz} / ${s.gpuMaxMhz ?: "?"} MHz" else s.gpuModel ?: "",
+            ),
+            Metric(s.ramFraction, "ram", "${Resources.gb(s.ramUsed)} / ${Resources.gb(s.ramTotal)}"),
+            Metric(s.storageFraction, "storage", "${Resources.gb(s.storageUsed)} / ${Resources.gb(s.storageTotal)}"),
+            Metric(s.batteryFraction, "battery", "${s.battery}%"),
+        )
+        val pager = rememberPagerState(pageCount = { 4 })
+        HorizontalPager(pager, Modifier.fillMaxSize().padding(6.dp)) { page ->
+            Donut(metrics[page])
+        }
+    }
+}
+
+@Composable
+private fun Donut(metric: Metric) {
+    val animated by animateFloatAsState(
+        (metric.fraction ?: 0f).coerceIn(0f, 1f),
+        spring(stiffness = 300f),
+        label = "donut",
+    )
+    Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = size.minDimension * 0.09f
+            val radius = (size.minDimension - stroke) / 2
+            val topLeft = Offset(center.x - radius, center.y - radius)
+            val arcSize = Size(radius * 2, radius * 2)
+            drawArc(
+                color = Color.White.copy(alpha = 0.10f),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
+            )
+            if (animated > 0f) {
+                drawArc(
+                    brush = Brush.linearGradient(
+                        listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.45f)),
+                    ),
+                    startAngle = -90f,
+                    sweepAngle = 360f * animated,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                metric.fraction?.let { "${(it * 100).roundToInt()}%" } ?: "--",
+                color = TextMain,
+                fontSize = 20.sp,
+            )
+            Text(metric.title, color = Muted, fontSize = 11.sp)
+            Text(
+                metric.detail,
+                color = Faint,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun UpdateScreen(state: ServlyState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val installed = remember { UpdateChecker.installedVersionCode(context) }
     var releases by remember { mutableStateOf<List<Release>>(emptyList()) }
+    var latest by remember { mutableStateOf<Release?>(null) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+
+    fun install(release: Release) {
+        scope.launch {
+            busy = true
+            try {
+                val file = withContext(Dispatchers.IO) { UpdateChecker.download(context, release) }
+                UpdateChecker.install(context, file)
+            } catch (e: Exception) {
+                status = e.message ?: "download failed"
+            }
+            busy = false
+        }
+    }
+
+    fun check() {
+        scope.launch {
+            busy = true
+            status = ""
+            try {
+                val all = withContext(Dispatchers.IO) { UpdateChecker.fetchReleases() }
+                releases = all.filter { it.versionCode != null }
+                latest = UpdateChecker.latest(all, installed)
+                status = if (latest == null) "up to date" else "update available"
+            } catch (e: Exception) {
+                status = e.message ?: "check failed"
+            }
+            busy = false
+        }
+    }
+
+    LaunchedEffect(Unit) { check() }
+
     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
         GlassBox(Modifier.widthIn(max = 640.dp).fillMaxHeight()) {
             Column(Modifier.fillMaxSize().padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     GlassAction("back") { state.screen = Screen.Server }
-                    GlassAction(if (busy) "checking..." else "check", enabled = !busy) {
-                        scope.launch {
-                            busy = true
-                            status = ""
-                            try {
-                                val all = withContext(Dispatchers.IO) { UpdateChecker.fetchReleases() }
-                                releases = all.filter { it.versionCode != null }
-                                status = if (UpdateChecker.latest(all, installed) == null) "up to date" else "update available"
-                            } catch (e: Exception) {
-                                status = e.message ?: "check failed"
-                            }
-                            busy = false
-                        }
+                    val pending = latest
+                    GlassAction(
+                        when {
+                            busy -> "checking..."
+                            pending != null -> "install"
+                            else -> "check"
+                        },
+                        enabled = !busy,
+                    ) {
+                        if (pending != null) install(pending) else check()
                     }
                     AnimatedContent(targetState = status, label = "status") { text ->
                         if (text.isNotEmpty()) Text(text, color = Muted, fontSize = 11.sp)
@@ -534,33 +648,14 @@ private fun UpdateScreen(state: ServlyState) {
                     items(releases) { r ->
                         val code = r.versionCode
                         val newer = code != null && code > installed
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "${r.tag}  ${code ?: ""}",
-                                modifier = Modifier.weight(1f),
-                                color = if (newer) TextMain else Faint,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            AnimatedVisibility(newer && r.apkUrl != null, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                                GlassAction("install", enabled = !busy) {
-                                    scope.launch {
-                                        busy = true
-                                        try {
-                                            val file = withContext(Dispatchers.IO) { UpdateChecker.download(context, r) }
-                                            UpdateChecker.install(context, file)
-                                        } catch (e: Exception) {
-                                            status = e.message ?: "download failed"
-                                        }
-                                        busy = false
-                                    }
-                                }
-                            }
-                        }
+                        Text(
+                            "${r.tag}  ${code ?: ""}",
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            color = if (newer) TextMain else Faint,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
