@@ -120,6 +120,9 @@ private val LocalRootSize = staticCompositionLocalOf { IntSize.Zero }
 /** 0 = on the wallpaper itself, 1+ = already inside a frosted container. */
 private val LocalGlassDepth = staticCompositionLocalOf { 0 }
 
+/** Accumulated white tint of the frosted containers around this element. */
+private val LocalGlassTint = staticCompositionLocalOf { 0f }
+
 enum class Screen { Setup, Server, Update }
 
 class ServlyState(context: Context) {
@@ -180,7 +183,10 @@ private fun GlassBox(
     content: @Composable BoxScope.() -> Unit,
 ) {
     Frosted(modifier, shape, strength, blurRadius = 12.dp) {
-        CompositionLocalProvider(LocalGlassDepth provides LocalGlassDepth.current + 1) {
+        CompositionLocalProvider(
+            LocalGlassDepth provides LocalGlassDepth.current + 1,
+            LocalGlassTint provides LocalGlassTint.current + strength,
+        ) {
             content()
         }
     }
@@ -216,7 +222,7 @@ private fun Modifier.backdropBlur(root: IntSize, position: Offset): Modifier =
     }
 
 @Composable
-private fun WallpaperPatch(blurRadius: Dp) {
+private fun WallpaperPatch(blurRadius: Dp, tint: Float = 0f) {
     Image(
         painter = painterResource(R.drawable.bg_servly),
         contentDescription = null,
@@ -224,6 +230,9 @@ private fun WallpaperPatch(blurRadius: Dp) {
         modifier = Modifier.fillMaxSize().blur(blurRadius),
     )
     Box(Modifier.fillMaxSize().background(ScrimBrush))
+    if (tint > 0f) {
+        Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = tint)))
+    }
 }
 
 /**
@@ -240,7 +249,6 @@ private fun Frosted(
 ) {
     var position by remember { mutableStateOf(Offset.Zero) }
     val root = LocalRootSize.current
-    val depth = LocalGlassDepth.current
     Box(
         modifier
             .clip(shape)
@@ -255,9 +263,9 @@ private fun Frosted(
                 shape,
             ),
     ) {
-        if (depth == 0 && Build.VERSION.SDK_INT >= 31 && root != IntSize.Zero) {
+        if (Build.VERSION.SDK_INT >= 31 && root != IntSize.Zero) {
             Box(Modifier.backdropBlur(root, position)) {
-                WallpaperPatch(blurRadius)
+                WallpaperPatch(blurRadius, LocalGlassTint.current)
             }
         }
         Box(
@@ -266,9 +274,7 @@ private fun Frosted(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            // Inside an already frosted panel a second blur is invisible and
-                            // expensive, so nested pills get a stronger tint instead.
-                            Color.White.copy(alpha = if (depth == 0) strength + 0.03f else strength + 0.09f),
+                            Color.White.copy(alpha = strength + 0.03f),
                             Color.White.copy(alpha = strength * 0.45f),
                         ),
                     ),
