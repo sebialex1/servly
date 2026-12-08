@@ -569,7 +569,7 @@ private fun Donut(metric: Metric) {
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
-                style = Stroke(width = stroke, cap = StrokeCap.Round),
+                style = Stroke(width = stroke, cap = StrokeCap.Butt),
             )
             if (animated > 0f) {
                 drawArc(
@@ -579,7 +579,7 @@ private fun Donut(metric: Metric) {
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    style = Stroke(width = stroke, cap = StrokeCap.Butt),
                 )
             }
         }
