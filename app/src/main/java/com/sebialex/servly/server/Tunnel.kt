@@ -28,6 +28,7 @@ class CloudflaredTunnel(
     fun start() {
         thread(isDaemon = true) {
             try {
+                killStrayTunnel()
                 if (!linux.ensure()) {
                     onLog("tunnel: linux environment not available")
                     return@thread
@@ -64,11 +65,50 @@ class CloudflaredTunnel(
     }
 
     fun stop() {
-        process?.destroy()
+        process?.let { killTree(it.pid().toInt()) }
         process = null
     }
 
     fun isProcessAlive(): Boolean = process?.isAlive == true
+
+    /** proot does not always take its children with it, so old cloudflared can pile up. */
+    private fun killStrayTunnel() {
+        val myUid = android.os.Process.myUid()
+        File("/proc").listFiles()?.forEach { dir ->
+            val pid = dir.name.toIntOrNull() ?: return@forEach
+            if (pid == android.os.Process.myPid()) return@forEach
+            try {
+                val uid = File(dir, "status").readLines().firstOrNull { it.startsWith("Uid:") }
+                    ?.split(Regex("\\s+"))?.getOrNull(1)?.toIntOrNull()
+                if (uid != myUid) return@forEach
+                val cmd = File(dir, "cmdline").readBytes().toString(Charsets.UTF_8)
+                if (cmd.contains("cloudflared")) android.os.Process.sendSignal(pid, 9)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun killTree(rootPid: Int) {
+        val children = mutableMapOf<Int, MutableList<Int>>()
+        File("/proc").listFiles()?.forEach { dir ->
+            val pid = dir.name.toIntOrNull() ?: return@forEach
+            try {
+                val ppid = File(dir, "stat").readText().substringAfterLast(")").trim().split(" ")
+                    .getOrNull(1)?.toIntOrNull() ?: return@forEach
+                children.getOrPut(ppid) { mutableListOf() } += pid
+            } catch (_: Exception) {
+            }
+        }
+        val stack = ArrayDeque<Int>().apply { add(rootPid) }
+        while (stack.isNotEmpty()) {
+            val pid = stack.removeLast()
+            children[pid]?.forEach { stack += it }
+            try {
+                android.os.Process.sendSignal(pid, 9)
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private fun download() {
         binary.parentFile?.mkdirs()

@@ -10,6 +10,7 @@
 
     <application
         android:name=".ServlyApp"
+        android:icon="@mipmap/ic_launcher"
         android:label="Servly"
         android:theme="@style/Theme.Servly"
         android:allowBackup="false"
