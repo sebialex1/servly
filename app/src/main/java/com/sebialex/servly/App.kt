@@ -399,7 +399,6 @@ private fun EndpointChip(controller: ServerController, modifier: Modifier = Modi
 @Composable
 private fun ServerScreen(state: ServlyState) {
     val controller = state.controller
-    val clipboard = LocalClipboardManager.current
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     LaunchedEffect(controller.lines.size) {
@@ -457,16 +456,8 @@ private fun ServerScreen(state: ServlyState) {
                             }
                         }
                     }
-                    AnimatedVisibility(
-                        controller.lines.isNotEmpty(),
-                        modifier = Modifier.align(Alignment.TopEnd),
-                        enter = fadeIn() + scaleIn(),
-                        exit = fadeOut() + scaleOut(),
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            GlassAction("copy") { clipboard.setText(AnnotatedString(controller.lines.joinToString("\n"))) }
-                            GlassAction("clear") { controller.clear() }
-                        }
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        TerminalActions(controller)
                     }
                 }
             }
@@ -474,6 +465,21 @@ private fun ServerScreen(state: ServlyState) {
                 ResourcePanel(Modifier.weight(1f).fillMaxWidth())
                 ProcessPanel(controller, Modifier.weight(1f).fillMaxWidth())
             }
+        }
+    }
+}
+
+@Composable
+private fun TerminalActions(controller: ServerController) {
+    val clipboard = LocalClipboardManager.current
+    AnimatedVisibility(
+        controller.lines.isNotEmpty(),
+        enter = fadeIn() + scaleIn(),
+        exit = fadeOut() + scaleOut(),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            GlassAction("copy") { clipboard.setText(AnnotatedString(controller.lines.joinToString("\n"))) }
+            GlassAction("clear") { controller.clear() }
         }
     }
 }
