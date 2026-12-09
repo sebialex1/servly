@@ -20,10 +20,12 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -94,10 +96,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sebialex.servly.server.GpuInfo
 import com.sebialex.servly.server.LiveProc
 import com.sebialex.servly.server.ResourceStats
 import com.sebialex.servly.server.Resources
 import com.sebialex.servly.server.ServerController
+import com.sebialex.servly.server.StackState
 import com.sebialex.servly.update.Release
 import com.sebialex.servly.update.UpdateChecker
 import kotlinx.coroutines.Dispatchers
@@ -292,11 +296,13 @@ private fun Frosted(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GlassAction(
     label: String,
     enabled: Boolean = true,
     emphasized: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -307,13 +313,24 @@ private fun GlassAction(
         label = "press",
     )
     val foreground by animateColorAsState(if (enabled) TextMain else Faint, tween(120), label = "action-fg")
+    val clicks = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+    } else {
+        Modifier.clickable(interactionSource = interaction, indication = null, enabled = enabled) { onClick() }
+    }
     Frosted(
         Modifier
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled) { onClick() },
+            .then(clicks),
         strength = if (emphasized) 0.17f else 0.07f,
     ) {
         Text(
@@ -351,6 +368,7 @@ private fun Chevron(open: Boolean) {
 @Composable
 private fun SetupScreen(state: ServlyState, onStart: () -> Unit) {
     val clipboard = LocalClipboardManager.current
+    val gpuOk = remember { GpuInfo.supported() }
     var tunnel by remember { mutableStateOf(state.prefs.tunnel) }
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         GlassBox(Modifier.widthIn(max = 480.dp)) {
@@ -371,11 +389,15 @@ private fun SetupScreen(state: ServlyState, onStart: () -> Unit) {
                     GlassAction("copy") { clipboard.setText(AnnotatedString(key)) }
                 }
                 Spacer(Modifier.height(24.dp))
-                GlassAction("start", emphasized = true) {
+                GlassAction("start", enabled = gpuOk, emphasized = true) {
                     state.prefs.tunnel = tunnel
                     state.prefs.configured = true
                     state.controller.start()
                     onStart()
+                }
+                if (!gpuOk) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Unsupported GPU", color = Faint, fontSize = 11.sp)
                 }
             }
         }
@@ -386,8 +408,18 @@ private fun SetupScreen(state: ServlyState, onStart: () -> Unit) {
 private fun EndpointChip(controller: ServerController, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboardManager.current
     val alive = controller.tunnelAlive.value
+    val stack = controller.stackState.value
     val ready = controller.endpoint.value.isNotEmpty()
-    val color by animateColorAsState(if (alive == false) Faint else TextMain, tween(200), label = "endpoint")
+    val shown = when {
+        stack == StackState.ERROR -> controller.stackMessage.value.ifEmpty { "error" }
+        ready -> controller.endpoint.value
+        else -> controller.stackMessage.value.ifEmpty { "not running" }
+    }
+    val color by animateColorAsState(
+        if (alive == false || stack == StackState.ERROR) Faint else TextMain,
+        tween(200),
+        label = "endpoint",
+    )
     Frosted(
         modifier.clickable(enabled = ready) {
             clipboard.setText(AnnotatedString(controller.agentPrompt()))
@@ -399,7 +431,7 @@ private fun EndpointChip(controller: ServerController, modifier: Modifier = Modi
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                controller.endpoint.value.ifEmpty { "not running" },
+                shown,
                 color = color,
                 fontSize = 11.sp,
                 maxLines = 1,
@@ -428,12 +460,27 @@ private fun ServerScreen(state: ServlyState, onUpdate: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             EndpointChip(controller, Modifier.weight(1f))
-            AnimatedVisibility(controller.running.value, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                GlassAction("stop") { controller.stop() }
-            }
-            AnimatedVisibility(!controller.running.value, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                GlassAction("start", emphasized = true) { controller.start() }
-            }
+            val stack = controller.stackState.value
+            GlassAction(
+                when (stack) {
+                    StackState.STOPPED -> "start"
+                    StackState.STARTING_MODEL -> "loading"
+                    StackState.STARTING_TUNNEL -> "tunnel"
+                    StackState.RUNNING -> "stop"
+                    StackState.STOPPING -> "stopping"
+                    StackState.ERROR -> "retry"
+                },
+                emphasized = stack == StackState.STOPPED || stack == StackState.ERROR,
+                onClick = {
+                    when (stack) {
+                        StackState.RUNNING, StackState.STARTING_MODEL, StackState.STARTING_TUNNEL -> controller.stop()
+                        else -> controller.start(includeTunnel = false)
+                    }
+                },
+                onLongClick = {
+                    if (stack == StackState.RUNNING) controller.restartTunnel() else controller.start(includeTunnel = true)
+                },
+            )
             GlassAction("update") { onUpdate() }
         }
         Spacer(Modifier.height(8.dp))

@@ -9,6 +9,8 @@ device, so an agent on your PC can drive it over a Cloudflare tunnel or your loc
 - Also serves an OpenAI-compatible API: `GET /v1/models`, `POST /v1/chat/completions` (bearer key required) and an open `GET /health`.
 - The API key lives in the Android Keystore (`EncryptedSharedPreferences`) and is compared in constant time.
 - Embedded bionic Linux userland (PRoot) with its own package manager and shell. No Termux needed.
+- Local MiniCPM5-2B (Q4_K_M) through llama.cpp with Vulkan GPU offload, served on 127.0.0.1 and exposed as the `local_minicpm_chat` tool.
+- Start button: tap starts the model, long-press also starts the Cloudflare tunnel; tap while running stops both, long-press restarts just the tunnel.
 - Guest programs can load the phone's Vulkan/GLES drivers (bionic userland), so the GPU is usable from inside Linux.
 - Tools: `run_command`, `start_process`, `stop_process`, `list_processes`, `read_file`,
   `write_file`, `list_dir`, `gpu_info`, `system_info`.
@@ -36,4 +38,5 @@ gradle assembleRelease
 
 ## Roadmap
 
-- GPU acceleration through the system driver.
+- 32k long-context mode (Flash Attention + quantized KV cache).
+- More GPU tuning (gpuLayers auto-tune is a simple retry ladder today).

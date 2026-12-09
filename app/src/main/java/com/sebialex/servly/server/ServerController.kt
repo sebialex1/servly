@@ -26,6 +26,8 @@ data class ProcInfo(val id: String, val command: String, val alive: Boolean, val
 
 data class LiveProc(val pid: Int, val name: String)
 
+enum class StackState { STOPPED, STARTING_MODEL, STARTING_TUNNEL, RUNNING, STOPPING, ERROR }
+
 class ServerController(
     private val context: Context,
     private val prefs: Prefs,
@@ -39,6 +41,8 @@ class ServerController(
     val tunnelUrl = mutableStateOf<String?>(null)
     /** null = not checked yet, true = reachable, false = the tunnel stopped answering. */
     val tunnelAlive = mutableStateOf<Boolean?>(null)
+    val stackState = mutableStateOf(StackState.STOPPED)
+    val stackMessage = mutableStateOf("")
 
     private var server: McpHttpServer? = null
     private var tunnel: CloudflaredTunnel? = null
@@ -47,23 +51,27 @@ class ServerController(
     private val managed = ConcurrentHashMap<String, Managed>()
     private val seq = AtomicInteger(0)
     private val linux = LinuxEnv(context) { append(it) }
+    private val localModel = LocalModel(context, linux, secure) { append(it) }
 
     private class Managed(val id: String, val command: String, val process: Process, val startedAt: Long) {
         @Volatile var alive = true
         val output = StringBuilder()
     }
 
-    fun start() {
+    fun start(includeTunnel: Boolean? = null) {
         if (running.value) return
+        val tunnelMode = includeTunnel ?: prefs.tunnel
+        prefs.tunnel = tunnelMode
         running.value = true
         tunnelAlive.value = null
+        stackState.value = StackState.STARTING_MODEL
+        stackMessage.value = "Loading model..."
         acquireLocks()
         try {
             context.startForegroundService(Intent(context, ServerService::class.java))
         } catch (e: Exception) {
             append("service failed: ${e.message}")
         }
-        thread(isDaemon = true) { linux.ensure() }
         thread(isDaemon = true) { monitorTunnel() }
         thread(isDaemon = true) {
             try {
@@ -71,30 +79,86 @@ class ServerController(
             } catch (e: Exception) {
                 append("server failed: ${e.message}")
                 running.value = false
+                stackState.value = StackState.ERROR
+                stackMessage.value = "Server failed"
                 return@thread
             }
-            if (prefs.tunnel) {
+            val gpu = GpuInfo.query()
+            if (!GpuInfo.supported(gpu)) {
+                append("unsupported gpu: $gpu")
+                stackState.value = StackState.ERROR
+                stackMessage.value = "Unsupported GPU"
+                return@thread
+            }
+            if (!localModel.start()) {
+                stackState.value = StackState.ERROR
+                stackMessage.value = "Model failed"
+                return@thread
+            }
+            if (tunnelMode) {
+                stackState.value = StackState.STARTING_TUNNEL
+                stackMessage.value = "Starting tunnel..."
                 endpoint.value = "starting tunnel..."
-                tunnel = CloudflaredTunnel(
-                    context,
-                    linux,
-                    prefs.port,
-                    onUrl = { url ->
-                        tunnelUrl.value = url
-                        endpoint.value = "$url/mcp"
-                    },
-                    onLog = { append(it) },
-                ).also { it.start() }
+                startTunnel()
+                waitForTunnel()
+                if (tunnelUrl.value == null) {
+                    stackState.value = StackState.ERROR
+                    stackMessage.value = "Tunnel failed"
+                    return@thread
+                }
             } else {
                 endpoint.value = "http://${localIp()}:${prefs.port}/mcp"
                 append("serving on ${endpoint.value}")
             }
+            stackState.value = StackState.RUNNING
+            stackMessage.value = "Ready"
+        }
+    }
+
+    private fun startTunnel() {
+        tunnel?.stop()
+        tunnelUrl.value = null
+        tunnelAlive.value = null
+        tunnel = CloudflaredTunnel(
+            context,
+            linux,
+            prefs.port,
+            onUrl = { url ->
+                tunnelUrl.value = url
+                endpoint.value = "$url/mcp"
+            },
+            onLog = { append(it) },
+        ).also { it.start() }
+    }
+
+    private fun waitForTunnel() {
+        var waited = 0
+        while (tunnelUrl.value == null && waited < 90 && running.value) {
+            Thread.sleep(1000)
+            waited++
+        }
+    }
+
+    /** Long-press while running: new tunnel without reloading the model. */
+    fun restartTunnel() {
+        if (!running.value) return
+        thread(isDaemon = true) {
+            stackState.value = StackState.STARTING_TUNNEL
+            stackMessage.value = "Starting tunnel..."
+            startTunnel()
+            waitForTunnel()
+            val ok = tunnelUrl.value != null
+            stackState.value = if (ok) StackState.RUNNING else StackState.ERROR
+            stackMessage.value = if (ok) "Ready" else "Tunnel failed"
         }
     }
 
     fun stop() {
+        stackState.value = StackState.STOPPING
+        stackMessage.value = "Stopping..."
         tunnel?.stop()
         tunnel = null
+        localModel.stop()
         server?.stop()
         server = null
         managed.values.forEach { it.process.destroy() }
@@ -106,6 +170,8 @@ class ServerController(
         tunnelAlive.value = null
         releaseLocks()
         context.stopService(Intent(context, ServerService::class.java))
+        stackState.value = StackState.STOPPED
+        stackMessage.value = ""
         append("server stopped")
     }
 
@@ -338,25 +404,24 @@ class ServerController(
 
     override fun gpuInfo(): String = GpuInfo.query()
 
-    override fun localChat(messages: JSONArray, maxTokens: Int, temperature: Double): String {
-        throw IllegalStateException("the local MiniCPM runtime is not built into this version yet")
-    }
+    override fun localChat(messages: JSONArray, maxTokens: Int, temperature: Double): String =
+        localModel.chat(messages, maxTokens, temperature)
 
     override fun stackControl(action: String, includeTunnel: Boolean): String = when (action) {
         "start" -> {
-            prefs.tunnel = includeTunnel
-            start()
-            JSONObject().put("state", "starting").put("tunnel", includeTunnel).toString()
+            start(includeTunnel)
+            JSONObject().put("state", stackState.value.name.lowercase()).toString()
         }
         "stop" -> {
             stop()
             JSONObject().put("state", "stopped").toString()
         }
         "status" -> JSONObject()
-            .put("state", if (running.value) "running" else "stopped")
+            .put("state", stackState.value.name.lowercase())
+            .put("message", stackMessage.value)
             .put("endpoint", endpoint.value)
+            .put("model_loaded", localModel.loaded.value)
             .put("tunnel_alive", tunnelAlive.value ?: JSONObject.NULL)
-            .put("model", "local/minicpm5-2b (not loaded)")
             .toString()
         else -> JSONObject().put("error", "unknown action $action").toString()
     }
@@ -373,6 +438,7 @@ class ServerController(
             .put("endpoint", endpoint.value)
             .put("battery_percent", battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
             .put("gpu", GpuInfo.query())
+            .put("gpu_supported", GpuInfo.supported())
             .put("free_bytes", stat.availableBytes)
             .put("total_bytes", stat.totalBytes)
             .put("time", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))

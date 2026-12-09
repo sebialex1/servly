@@ -19,6 +19,8 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
     private val bin = File(base, "bin")
     private val rootfs = File(base, "rootfs")
     private val tmp = File(base, "tmp")
+    private val llama = File(base, "llama")
+    private val vklib = File(base, "vklib")
     private val proot = File(bin, "proot")
     private val loader = File(bin, "loader")
     private val prefix = "/data/data/com.termux/files/usr"
@@ -47,6 +49,7 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
                 extractBootstrap()
             }
             fixExecutables()
+            installLlama()
             File(rootfs, home).mkdirs()
             File(rootfs, "$prefix/tmp").mkdirs()
             File(rootfs, "/data/data/com.termux/cache/apt/archives/partial").mkdirs()
@@ -68,7 +71,7 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
                 binds += listOf("-b", if (system == "/storage/self/primary") "$system:/sdcard" else "$system:$system")
             }
         }
-        binds += listOf("-b", "${bin.absolutePath}:${bin.absolutePath}")
+        binds += listOf("-b", "${base.absolutePath}:${base.absolutePath}")
         return listOf(
             proot.absolutePath,
             "-L",
@@ -157,6 +160,52 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
             }
         }
         marker.writeText("1")
+    }
+
+    fun llamaDir(): String = llama.absolutePath
+
+    fun vulkanLibDir(): String = vklib.absolutePath
+
+    private fun installLlama() {
+        llama.mkdirs()
+        vklib.mkdirs()
+        val files = listOf(
+            "llama-server",
+            "libllama-server-impl.so",
+            "libggml-base.so.1.2.0",
+            "libggml-cpu.so.1.2.0",
+            "libggml-vulkan.so.1.2.0",
+            "libggml.so.1.2.0",
+            "libllama.so.1.1.1",
+            "libllama-common.so.1.1.1",
+            "libmtmd.so.1.1.1",
+            "libc++_shared.so",
+            "libssl.so.3",
+            "libcrypto.so.3",
+        )
+        files.forEach { copyAsset("linux/llama/$it", File(llama, it)) }
+        File(llama, "llama-server").setExecutable(true)
+        // The binaries link against SONAMEs; the assets hold each file once.
+        val links = mapOf(
+            "libggml-base.so.1" to "libggml-base.so.1.2.0",
+            "libggml-cpu.so.1" to "libggml-cpu.so.1.2.0",
+            "libggml-vulkan.so.1" to "libggml-vulkan.so.1.2.0",
+            "libggml.so.1" to "libggml.so.1.2.0",
+            "libllama.so.1" to "libllama.so.1.1.1",
+            "libllama-common.so.1" to "libllama-common.so.1.1.1",
+            "libmtmd.so.1" to "libmtmd.so.1.1.1",
+        )
+        links.forEach { (name, target) ->
+            try {
+                Os.symlink(target, File(llama, name).absolutePath)
+            } catch (_: Exception) {
+            }
+        }
+        // Go through the system Vulkan driver, the only GPU driver an app may use.
+        try {
+            Os.symlink("/system/lib64/libvulkan.so", File(vklib, "libvulkan.so.1").absolutePath)
+        } catch (_: Exception) {
+        }
     }
 
     private fun copyAsset(path: String, target: File) {        if (target.exists() && target.length() > 0) return

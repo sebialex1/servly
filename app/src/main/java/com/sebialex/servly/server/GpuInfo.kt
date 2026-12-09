@@ -6,6 +6,10 @@ import android.opengl.GLES20
 
 /** Queries the system GLES driver (the GPU the Linux guest would eventually use). */
 object GpuInfo {
+    /** The llama.cpp Vulkan path is only validated on these two Samsung GPUs. */
+    fun supported(info: String = query()): Boolean =
+        info.contains("Xclipse 920") || info.contains("Xclipse 940")
+
     fun query(): String {
         val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         if (display == EGL14.EGL_NO_DISPLAY) return "no EGL display"
