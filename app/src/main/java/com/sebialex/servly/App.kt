@@ -638,13 +638,14 @@ private fun Donut(metric: Metric) {
                     style = Stroke(width = stroke, cap = StrokeCap.Butt),
                 )
             }
-            // The part of the usage that is this app: punched back out so it reads fainter.
+            // The part of the usage that is this app: punched back out at the end of the arc.
             val own = (metric.own ?: 0f).coerceIn(0f, 1f)
             if (own > 0f) {
+                val ownSweep = 360f * own
                 drawArc(
                     color = Color.Black.copy(alpha = 0.6f),
-                    startAngle = -90f,
-                    sweepAngle = 360f * own,
+                    startAngle = -90f + 360f * animated - ownSweep,
+                    sweepAngle = ownSweep,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
