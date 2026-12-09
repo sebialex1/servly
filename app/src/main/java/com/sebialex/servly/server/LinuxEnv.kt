@@ -169,17 +169,19 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
     private fun installLlama() {
         llama.mkdirs()
         vklib.mkdirs()
-        // Older installs had the Vulkan backend under versioned names; clear the stale links.
-        listOf("libggml-vulkan.so", "libggml-vulkan.so.1").forEach { name ->
+        // Older installs had the backend libraries under versioned names; clear the stale links.
+        listOf("libggml-vulkan.so", "libggml-vulkan.so.1", "libggml-cpu.so", "libggml-cpu.so.1").forEach { name ->
             val file = File(llama, name)
             if (file.exists() && java.nio.file.Files.isSymbolicLink(file.toPath())) file.delete()
         }
-        File(llama, "libggml-vulkan.so.1.2.0").takeIf { it.exists() && !java.nio.file.Files.isSymbolicLink(it.toPath()) }?.delete()
+        listOf("libggml-vulkan.so.1.2.0", "libggml-cpu.so.1.2.0").forEach { name ->
+            File(llama, name).takeIf { it.exists() && !java.nio.file.Files.isSymbolicLink(it.toPath()) }?.delete()
+        }
         val files = listOf(
             "llama-server",
             "libllama-server-impl.so",
             "libggml-base.so.1.2.0",
-            "libggml-cpu.so.1.2.0",
+            "libggml-cpu.so",
             "libggml-vulkan.so",
             "libggml.so.1.2.0",
             "libllama.so.1.1.1",
@@ -196,8 +198,7 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
         val links = mapOf(
             "libggml-base.so" to "libggml-base.so.1.2.0",
             "libggml-base.so.1" to "libggml-base.so.1.2.0",
-            "libggml-cpu.so" to "libggml-cpu.so.1.2.0",
-            "libggml-cpu.so.1" to "libggml-cpu.so.1.2.0",
+            "libggml-cpu.so.1" to "libggml-cpu.so",
             "libggml-vulkan.so.1" to "libggml-vulkan.so",
             "libggml.so" to "libggml.so.1.2.0",
             "libggml.so.1" to "libggml.so.1.2.0",
