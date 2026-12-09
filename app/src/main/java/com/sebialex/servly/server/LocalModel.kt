@@ -63,8 +63,9 @@ class LocalModel(
                 log("not enough free memory to load the model, close other apps")
                 return false
             }
-            // Conservative first: shared GPU memory on an 8 GB phone is tight.
-            for (gpuLayers in listOf(16, 8)) {
+            // Offload as much as possible first; shared GPU memory on an 8 GB phone is tight,
+            // so fall back step by step when an attempt does not come up.
+            for (gpuLayers in listOf(99, 48, 24, 16)) {
                 if (startOnce(gpuLayers)) {
                     loaded.value = true
                     return true
@@ -85,7 +86,7 @@ class LocalModel(
             "-m", modelFile.absolutePath,
             "--host", "127.0.0.1", "--port", "$port",
             // One slot, 8k context, quantized KV cache: keeps the GPU allocation small.
-            "-ngl", "$gpuLayers", "-c", "$CONTEXT", "-t", "4", "-np", "1", "--no-warmup", "-b", "256", "-ub", "256",
+            "-ngl", "$gpuLayers", "-c", "$CONTEXT", "-t", "4", "-np", "1", "--no-warmup", "-b", "512", "-ub", "512",
             // Quantized KV needs flash attention, so ask for it explicitly.
             "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",
             // We choose ngl/ctx ourselves; the fit probe is what failed before.
