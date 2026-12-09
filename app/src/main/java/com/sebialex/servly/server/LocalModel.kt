@@ -85,11 +85,13 @@ class LocalModel(
             append(" -m ${modelFile.absolutePath}")
             append(" --host 127.0.0.1 --port $port")
             // One slot, 8k context, quantized KV cache: keeps the GPU allocation small.
-            append(" -ngl $gpuLayers -c $CONTEXT -t 4 -np 1 --no-warmup")
-            append(" -fa auto -ctk q8_0 -ctv q8_0")
+            append(" -ngl $gpuLayers -c $CONTEXT -t 4 -np 1 --no-warmup -b 256 -ub 256")
+            // Quantized KV needs flash attention, so ask for it explicitly.
+            append(" -fa on -ctk q8_0 -ctv q8_0")
             // We choose ngl/ctx ourselves; the fit probe is what failed before.
             append(" -fit off")
         }
+        log("starting llama-server: ngl=$gpuLayers ctx=$CONTEXT kv=q8_0 fa=on")
         val builder = ProcessBuilder(linux.prefix() + command)
         builder.environment().putAll(linux.environment())
         builder.environment().remove("LD_PRELOAD")

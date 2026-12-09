@@ -185,14 +185,22 @@ class LinuxEnv(private val context: Context, private val log: (String) -> Unit) 
         )
         files.forEach { copyAsset("linux/llama/$it", File(llama, it)) }
         File(llama, "llama-server").setExecutable(true)
-        // The binaries link against SONAMEs; the assets hold each file once.
+        // The binaries link against SONAMEs; the backend loader also looks up the
+        // unversioned names, so each asset gets both.
         val links = mapOf(
+            "libggml-base.so" to "libggml-base.so.1.2.0",
             "libggml-base.so.1" to "libggml-base.so.1.2.0",
+            "libggml-cpu.so" to "libggml-cpu.so.1.2.0",
             "libggml-cpu.so.1" to "libggml-cpu.so.1.2.0",
+            "libggml-vulkan.so" to "libggml-vulkan.so.1.2.0",
             "libggml-vulkan.so.1" to "libggml-vulkan.so.1.2.0",
+            "libggml.so" to "libggml.so.1.2.0",
             "libggml.so.1" to "libggml.so.1.2.0",
+            "libllama.so" to "libllama.so.1.1.1",
             "libllama.so.1" to "libllama.so.1.1.1",
+            "libllama-common.so" to "libllama-common.so.1.1.1",
             "libllama-common.so.1" to "libllama-common.so.1.1.1",
+            "libmtmd.so" to "libmtmd.so.1.1.1",
             "libmtmd.so.1" to "libmtmd.so.1.1.1",
         )
         links.forEach { (name, target) ->
