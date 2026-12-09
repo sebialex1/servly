@@ -6,6 +6,8 @@ device, so an agent on your PC can drive it over a Cloudflare tunnel or your loc
 ## What it does
 
 - Starts an MCP server (Streamable HTTP, JSON-RPC) at `POST /mcp`, protected by a bearer key.
+- Also serves an OpenAI-compatible API: `GET /v1/models`, `POST /v1/chat/completions` (bearer key required) and an open `GET /health`.
+- The API key lives in the Android Keystore (`EncryptedSharedPreferences`) and is compared in constant time.
 - Embedded bionic Linux userland (PRoot) with its own package manager and shell. No Termux needed.
 - Guest programs can load the phone's Vulkan/GLES drivers (bionic userland), so the GPU is usable from inside Linux.
 - Tools: `run_command`, `start_process`, `stop_process`, `list_processes`, `read_file`,

@@ -130,6 +130,7 @@ enum class Screen { Setup, Server, Update }
 class ServlyState(context: Context) {
     private val app = context.applicationContext as ServlyApp
     val prefs = app.prefs
+    val secure = app.secure
     val controller = app.controller
 
     init {
@@ -364,7 +365,7 @@ private fun SetupScreen(state: ServlyState, onStart: () -> Unit) {
                 }
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val key = state.prefs.apiKey
+                    val key = state.secure.apiKey
                     Text(key.take(8) + "..." + key.takeLast(4), color = TextMain, fontSize = 13.sp)
                     Spacer(Modifier.width(10.dp))
                     GlassAction("copy") { clipboard.setText(AnnotatedString(key)) }

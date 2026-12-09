@@ -8,6 +8,8 @@ import android.os.StatFs
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import com.sebialex.servly.Prefs
+import com.sebialex.servly.SecureSettings
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.Inet4Address
@@ -24,7 +26,11 @@ data class ProcInfo(val id: String, val command: String, val alive: Boolean, val
 
 data class LiveProc(val pid: Int, val name: String)
 
-class ServerController(private val context: Context, private val prefs: Prefs) : McpTools {
+class ServerController(
+    private val context: Context,
+    private val prefs: Prefs,
+    private val secure: SecureSettings,
+) : McpTools {
 
     val lines = mutableStateListOf<String>()
     val processes = mutableStateListOf<ProcInfo>()
@@ -61,7 +67,7 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
         thread(isDaemon = true) { monitorTunnel() }
         thread(isDaemon = true) {
             try {
-                server = McpHttpServer(prefs.port, this, prefs.apiKey) { append(it) }.also { it.start() }
+                server = McpHttpServer(prefs.port, this, secure.apiKey) { append(it) }.also { it.start() }
             } catch (e: Exception) {
                 append("server failed: ${e.message}")
                 running.value = false
@@ -181,12 +187,13 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
 
     fun agentPrompt(): String = """
         |Servly endpoint: ${endpoint.value}
-        |API key: ${prefs.apiKey}
+        |API key: ${secure.apiKey}
         |
         |This is an MCP server over HTTP (Streamable HTTP).
         |POST JSON-RPC to the endpoint with header: Authorization: Bearer <key>
         |Methods: initialize, tools/list, tools/call
-        |Tools: run_command, start_process, stop_process, list_processes, read_file, write_file, list_dir, gpu_info, system_info
+        |Tools: run_command, start_process, stop_process, list_processes, read_file, write_file, list_dir, gpu_info, system_info, local_minicpm_chat, local_stack_control
+        |OpenAI-compatible API: ${endpoint.value.removeSuffix("/mcp")}/v1 (same key)
     """.trimMargin()
 
     fun localIp(): String = try {
@@ -330,6 +337,29 @@ class ServerController(private val context: Context, private val prefs: Prefs) :
         } ?: emptyList()
 
     override fun gpuInfo(): String = GpuInfo.query()
+
+    override fun localChat(messages: JSONArray, maxTokens: Int, temperature: Double): String {
+        throw IllegalStateException("the local MiniCPM runtime is not built into this version yet")
+    }
+
+    override fun stackControl(action: String, includeTunnel: Boolean): String = when (action) {
+        "start" -> {
+            prefs.tunnel = includeTunnel
+            start()
+            JSONObject().put("state", "starting").put("tunnel", includeTunnel).toString()
+        }
+        "stop" -> {
+            stop()
+            JSONObject().put("state", "stopped").toString()
+        }
+        "status" -> JSONObject()
+            .put("state", if (running.value) "running" else "stopped")
+            .put("endpoint", endpoint.value)
+            .put("tunnel_alive", tunnelAlive.value ?: JSONObject.NULL)
+            .put("model", "local/minicpm5-2b (not loaded)")
+            .toString()
+        else -> JSONObject().put("error", "unknown action $action").toString()
+    }
 
     override fun systemInfo(): JSONObject {
         val battery = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
