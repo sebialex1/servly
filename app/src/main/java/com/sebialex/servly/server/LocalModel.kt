@@ -24,7 +24,20 @@ class LocalModel(
     private val port = 8081
     private var server: Process? = null
 
-    fun modelPresent(): Boolean = modelFile.exists() && modelFile.length() > 0
+    private companion object {
+        const val CONTEXT = 8192
+    }
+
+    fun modelPresent(): Boolean {
+        if (!modelFile.exists() || modelFile.length() < 1024) return false
+        return try {
+            val header = ByteArray(4)
+            val n = modelFile.inputStream().use { it.read(header) }
+            n == 4 && header.contentEquals("GGUF".toByteArray())
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     /** Blocking: downloads the model if needed, starts llama-server and waits for /health. */
     fun start(): Boolean {
@@ -35,14 +48,29 @@ class LocalModel(
                 log("linux unavailable")
                 return false
             }
-            if (!modelPresent() && !download()) return false
-            for (gpuLayers in listOf(99, 60, 30)) {
+            if (!modelPresent()) {
+                if (modelFile.exists()) {
+                    log("model file is incomplete, downloading again")
+                    modelFile.delete()
+                }
+                if (!download()) return false
+            }
+            val memory = android.app.ActivityManager.MemoryInfo()
+            (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(memory)
+            val availableMb = memory.availMem / (1024 * 1024)
+            log("available memory: $availableMb MB")
+            if (availableMb < 1200) {
+                log("not enough free memory to load the model, close other apps")
+                return false
+            }
+            // Conservative first: shared GPU memory on an 8 GB phone is tight.
+            for (gpuLayers in listOf(16, 8)) {
                 if (startOnce(gpuLayers)) {
                     loaded.value = true
                     return true
                 }
                 stop()
-                log("vulkan init failed with $gpuLayers gpu layers, retrying lower")
+                log("model failed with $gpuLayers gpu layers, retrying lower")
             }
             return false
         } finally {
@@ -56,7 +84,11 @@ class LocalModel(
             append("${linux.llamaDir()}/llama-server")
             append(" -m ${modelFile.absolutePath}")
             append(" --host 127.0.0.1 --port $port")
-            append(" -ngl $gpuLayers -c 16384 -t 4")
+            // One slot, 8k context, quantized KV cache: keeps the GPU allocation small.
+            append(" -ngl $gpuLayers -c $CONTEXT -t 4 -np 1 --no-warmup")
+            append(" -fa auto -ctk q8_0 -ctv q8_0")
+            // We choose ngl/ctx ourselves; the fit probe is what failed before.
+            append(" -fit off")
         }
         val builder = ProcessBuilder(linux.prefix() + command)
         builder.environment().putAll(linux.environment())
@@ -65,9 +97,7 @@ class LocalModel(
         server = process
         thread(isDaemon = true) {
             process.inputStream.bufferedReader().forEachLine { line ->
-                if (line.contains("error", ignoreCase = true) || line.contains("vulkan", ignoreCase = true)) {
-                    log("llama: $line")
-                }
+                log("llama: $line")
             }
         }
         repeat(180) {
@@ -145,6 +175,19 @@ class LocalModel(
             }
         } finally {
             conn.disconnect()
+        }
+        val complete = total <= 0 || part.length() == total
+        val magic = try {
+            val header = ByteArray(4)
+            val n = part.inputStream().use { it.read(header) }
+            n == 4 && header.contentEquals("GGUF".toByteArray())
+        } catch (e: Exception) {
+            false
+        }
+        if (!complete || !magic) {
+            log("model download incomplete or invalid (${part.length()} bytes)")
+            part.delete()
+            return false
         }
         return part.renameTo(modelFile)
     }
