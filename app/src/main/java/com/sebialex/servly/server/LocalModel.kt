@@ -79,21 +79,23 @@ class LocalModel(
     }
 
     private fun startOnce(gpuLayers: Int): Boolean {
-        val command = buildString {
-            append("export LD_LIBRARY_PATH=${linux.llamaDir()}:${linux.vulkanLibDir()}; ")
-            append("${linux.llamaDir()}/llama-server")
-            append(" -m ${modelFile.absolutePath}")
-            append(" --host 127.0.0.1 --port $port")
+        val dir = File(linux.llamaDir())
+        val command = listOf(
+            File(dir, "llama-server").absolutePath,
+            "-m", modelFile.absolutePath,
+            "--host", "127.0.0.1", "--port", "$port",
             // One slot, 8k context, quantized KV cache: keeps the GPU allocation small.
-            append(" -ngl $gpuLayers -c $CONTEXT -t 4 -np 1 --no-warmup -b 256 -ub 256")
+            "-ngl", "$gpuLayers", "-c", "$CONTEXT", "-t", "4", "-np", "1", "--no-warmup", "-b", "256", "-ub", "256",
             // Quantized KV needs flash attention, so ask for it explicitly.
-            append(" -fa on -ctk q8_0 -ctv q8_0")
+            "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",
             // We choose ngl/ctx ourselves; the fit probe is what failed before.
-            append(" -fit off")
-        }
+            "-fit", "off",
+        )
         log("starting llama-server: ngl=$gpuLayers ctx=$CONTEXT kv=q8_0 fa=on")
-        val builder = ProcessBuilder(linux.prefix() + command)
-        builder.environment().putAll(linux.environment())
+        val builder = ProcessBuilder(command)
+        builder.directory(dir)
+        builder.environment()["LD_LIBRARY_PATH"] = "${linux.llamaDir()}:${linux.vulkanLibDir()}"
+        builder.environment()["PATH"] = "/system/bin"
         builder.environment().remove("LD_PRELOAD")
         val process = builder.redirectErrorStream(true).start()
         server = process
