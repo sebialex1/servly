@@ -515,7 +515,7 @@ private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modi
     LaunchedEffect(Unit) {
         while (true) {
             live = withContext(Dispatchers.IO) { controller.liveProcesses() }
-            delay(2000)
+            delay(1000)
         }
     }
     val hasProcesses = live.isNotEmpty()
@@ -574,7 +574,7 @@ private fun ProcessPanel(controller: ServerController, modifier: Modifier = Modi
     }
 }
 
-private data class Metric(val fraction: Float?, val title: String)
+private data class Metric(val fraction: Float?, val own: Float?, val title: String)
 
 @Composable
 private fun ResourcePanel(modifier: Modifier = Modifier) {
@@ -583,16 +583,16 @@ private fun ResourcePanel(modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) {
         while (true) {
             stats = withContext(Dispatchers.IO) { Resources.read(context) }
-            delay(2000)
+            delay(500)
         }
     }
     GlassBox(modifier) {
         val s = stats ?: return@GlassBox
         val metrics = listOf(
-            Metric(s.gpuFraction, "gpu"),
-            Metric(s.ramFraction, "ram"),
-            Metric(s.storageFraction, "storage"),
-            Metric(s.batteryFraction, "battery"),
+            Metric(s.gpuFraction, null, "gpu"),
+            Metric(s.ramFraction, s.appRamFraction, "ram"),
+            Metric(s.storageFraction, s.appStorageFraction, "storage"),
+            Metric(s.batteryFraction, null, "battery"),
         )
         val pager = rememberPagerState(pageCount = { 4 })
         HorizontalPager(pager, Modifier.fillMaxSize().padding(6.dp)) { page ->
@@ -609,7 +609,11 @@ private fun Donut(metric: Metric) {
         label = "donut",
     )
     Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+        ) {
             val stroke = size.minDimension * 0.09f
             val radius = (size.minDimension - stroke) / 2
             val topLeft = Offset(center.x - radius, center.y - radius)
@@ -632,6 +636,20 @@ private fun Donut(metric: Metric) {
                     topLeft = topLeft,
                     size = arcSize,
                     style = Stroke(width = stroke, cap = StrokeCap.Butt),
+                )
+            }
+            // The part of the usage that is this app: punched back out so it reads fainter.
+            val own = (metric.own ?: 0f).coerceIn(0f, 1f)
+            if (own > 0f) {
+                drawArc(
+                    color = Color.Black.copy(alpha = 0.6f),
+                    startAngle = -90f,
+                    sweepAngle = 360f * own,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Butt),
+                    blendMode = BlendMode.DstOut,
                 )
             }
         }
